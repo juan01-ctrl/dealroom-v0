@@ -23,8 +23,11 @@ test("brand requests the budget-fit alternative and confirms it", async ({ page 
   await startChat(page, `Alt ${Date.now()}`,
     `Hi Lucía! We're a fitness apparel brand. One Instagram Reel in English on ${publication} with 61 days of `
     + "worldwide paid usage. Budget USD 2,000, no exclusivity, net 30.");
-  await expect(page.getByText("USD 2,280.00").first()).toBeVisible({ timeout: 20000 });
+  // A budget close to the USD 2,280 rate is countered once (test_paid_usage_trade_keeps_the_primary_quote_
+  // and_shortens_only_the_license), and the 60-day scope that fits the budget is offered beside it.
   const sheet = page.getByRole("complementary", { name: "Deal sheet" });
+  await expect(sheet.getByText("USD 2,150.00", { exact: true })).toBeVisible({ timeout: 20000 });
+  await expect(page.getByText(/is USD 2,280\. Since USD 2,000 is close, I can do USD 2,150/)).toBeVisible();
   await expect(sheet.getByText("Alternative scope")).toBeVisible();
   await page.getByRole("button", { name: "Request this scope" }).click();
   await expect(sheet.getByText("60 days · worldwide · direct")).toBeVisible({ timeout: 20000 });

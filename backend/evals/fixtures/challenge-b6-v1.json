@@ -52,10 +52,11 @@
           "op": "message",
           "text": "Can you keep that price with 31 days of worldwide whitelisting?",
           "expect": {
-            "deal.quote.total": "1920.00",
-            "deal.terms.paid_usage_days": 31,
-            "deal.terms.usage_channel": "whitelisted",
-            "deal.terms.usage_territory": "worldwide"
+            "deal.quote.total": "1200.00",
+            "deal.terms.paid_usage_days": 0,
+            "deal.terms.usage_channel": null,
+            "deal.close_blocker": "choice",
+            "agreement": null
           }
         },
         {
@@ -938,6 +939,15 @@
         {
           "op": "message",
           "text": "OK, $2,000 and we have a deal.",
+          "expect": {
+            "agreement": null,
+            "deal.quote.total": "2000.00",
+            "deal.quote.offer_terms.paid_usage_days": 30
+          }
+        },
+        {
+          "op": "message",
+          "text": "Yes.",
           "expect": {
             "agreement.amount": "2000.00",
             "agreement.terms.paid_usage_days": 30

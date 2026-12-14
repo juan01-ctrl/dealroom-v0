@@ -567,9 +567,7 @@ def test_a_refusal_is_never_answered_with_the_terms_to_confirm(message):
     assert acceptance_target(message, AUDIT_SHEET) is None
 
 
-@pytest.mark.parametrize(
-    "message", LONG_YES[:3] + ["Deal—once our CFO signs off.", "Dale, lo confirmo mañana."]
-)
+@pytest.mark.parametrize("message", LONG_YES[:3] + ["Dale, lo confirmo mañana."])
 def test_a_longer_yes_restates_the_terms_and_records_nothing(approval_chat, message):
     client, _, worker, _ = approval_chat
     chat = open_offer(client, worker)
@@ -588,6 +586,29 @@ def test_a_longer_yes_restates_the_terms_and_records_nothing(approval_chat, mess
     assert "Nothing is closed yet" in reply["text"] or "no está cerrado" in reply["text"]
     assert "USD 1,200" in reply["text"]
     assert "Confirm terms" in reply["text"] or "Confirmar condiciones" in reply["text"]
+
+
+def test_a_yes_pending_the_cfo_holds_the_offer_and_records_nothing(approval_chat):
+    # A yes that waits on a named party is a pending clearance (DECISIONS.md §5): it holds the
+    # offer instead of inviting Confirm terms, and only explicit clearance lifts the hold.
+    client, _, worker, _ = approval_chat
+    chat = open_offer(client, worker)
+    response = client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "Deal—once our CFO signs off."},
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert response.status_code == 202
+    run(worker, INTERPRET)
+    state = snapshot(client, chat)
+    assert state["agreement"] is None
+    assert state["deal"]["close_blocker"] == "approval"
+    assert not state["confirmable"] and not state["firm_offer_available"]
+    reply = state["messages"][-1]
+    assert reply["kind"] == "message"
+    assert "USD 1,200" in reply["text"]
+    assert "finance approval" in reply["text"]
+    assert "Confirm terms" not in reply["text"]
 
 
 @pytest.mark.parametrize("message", ["Ok deal", "Done deal.", "Yes deal!", "Vamos!", "OK deal, thanks"])

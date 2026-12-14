@@ -28,6 +28,7 @@ test("the deal sheet reprices the Reel when paid rights arrive over the stream",
     scope_alternative: { total: "1500.00", offer_terms: firstDeal.terms },
   };
   let updated = false;
+  let streamed = false;
   let selected = false;
   let stale = false;
   await page.route("**/api/conversations/chat/scope-alternative", async (route) => {
@@ -51,16 +52,18 @@ test("the deal sheet reprices the Reel when paid rights arrive over the stream",
   });
   await page.route("**/api/conversations/chat", (route) => route.fulfill({ json: {
     id: "chat", creator_id: "lucia", brand_name: "Harbor", messages: [], last_event_id: 5,
-    pending_action_id: selected || stale ? null : updated ? "second" : null, failed_action_id: null,
-    confirmable: selected || stale, deal: selected ? {
+    // After reply.done the page reloads the snapshot, which by then holds the revised offer.
+    pending_action_id: selected || stale || streamed ? null : updated ? "second" : null, failed_action_id: null,
+    confirmable: selected || stale || streamed, deal: selected ? {
       ...firstDeal, offer_id: "third", revision_id: "third", quote: { ...firstDeal.quote, total: "1500.00" },
-    } : stale ? { ...revised, offer_id: "refreshed", revision_id: "refreshed" } : firstDeal,
+    } : stale ? { ...revised, offer_id: "refreshed", revision_id: "refreshed" } : streamed ? revised : firstDeal,
   } }));
   await page.route("**/api/conversations/chat/events?*", (route) => {
     const frames = [
       { id: 6, action_id: "second", type: "deal.updated", data: revised },
       { id: 7, action_id: "second", type: "reply.done", data: {} },
     ];
+    streamed = true;
     return route.fulfill({
       contentType: "text/event-stream",
       body: frames.map((frame) => `id: ${frame.id}\ndata: ${JSON.stringify(frame)}\n\n`).join(""),
