@@ -1,0 +1,372 @@
+{
+  "version": "challenge-memory-v1.0",
+  "purpose": "Multi-turn memory: each case states the package once and then changes, questions or closes it in later turns. Every step checks that what the brand said earlier is still on the deal sheet, and that a follow-up changes only what it names.",
+  "cases": [
+    {
+      "id": "M01",
+      "name": "Paid usage for the Reel only, added after the opening quote",
+      "creator": "lucia",
+      "language": "en",
+      "split": "memory",
+      "critical": true,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hey Lucía! We're launching a new running apparel line and would love to work with you. We're looking for one Instagram Reel and a set of three Stories in Spanish, published on {day60}. Organic use only, no exclusivity, and we pay net 30. We have $800 for the package. Is there a way to make that work?",
+          "expect": {"deal.status": "quoted", "deal.quote.total": "1650.00"}
+        },
+        {
+          "op": "message",
+          "text": "Could we add 60 days of worldwide paid usage for the Reel so we can run it as an ad from our own brand account? The Stories would stay organic, and everything else would stay the same. What would the revised price be?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}],
+            "deal.quote.offer_terms.paid_usage_days": 60,
+            "deal.quote.offer_terms.usage_territory": "worldwide",
+            "deal.quote.offer_terms.usage_deliverables": ["instagram_reel"],
+            "deal.quote.offer_terms.publication_date": "{day60}",
+            "deal.quote.offer_terms.content_language": "es",
+            "deal.quote.offer_terms.payment_days": 30,
+            "deal.quote.paid_usage": "720.00",
+            "deal.quote.total": "2370.00"
+          },
+          "includes": {"last_reply": "for an Instagram Reel only"}
+        },
+        {
+          "op": "message",
+          "text": "Deal at $2,370.",
+          "expect": {
+            "agreement.amount": "2370.00",
+            "agreement.terms.usage_deliverables": ["instagram_reel"],
+            "agreement.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}]
+          }
+        }
+      ]
+    },
+    {
+      "id": "M02",
+      "name": "Questions about one item never shrink the package",
+      "creator": "lucia",
+      "language": "en",
+      "split": "memory",
+      "critical": false,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "We're a fitness apparel brand. One Instagram Reel and a set of three Stories in Spanish on {day60}, organic only, no exclusivity, net 30. Budget $1,500.",
+          "expect": {"deal.quote.total": "1575.00"}
+        },
+        {
+          "op": "message",
+          "text": "Do the Stories include a link sticker?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}],
+            "deal.quote.total": "1575.00"
+          }
+        },
+        {
+          "op": "message",
+          "text": "And the Reel, will it be posted on TikTok too?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}],
+            "deal.quote.total": "1575.00"
+          }
+        },
+        {
+          "op": "message",
+          "text": "What does the Reel include? How long is it?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}]
+          }
+        }
+      ]
+    },
+    {
+      "id": "M03",
+      "name": "Rights added and then removed in plain words",
+      "creator": "lucia",
+      "language": "en",
+      "split": "memory",
+      "critical": false,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "We're a fitness apparel brand. One Instagram Reel in Spanish on {day60}, 30 days of exclusivity, organic only, net 30. Budget $1,500.",
+          "expect": {"deal.quote.offer_terms.exclusivity_days": 30, "deal.quote.total": "1500.00"}
+        },
+        {
+          "op": "message",
+          "text": "Actually drop the exclusivity and add 30 days of paid usage instead.",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.quote.offer_terms.exclusivity_days": 0,
+            "deal.quote.offer_terms.paid_usage_days": 30,
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}],
+            "deal.quote.offer_terms.publication_date": "{day60}"
+          }
+        },
+        {
+          "op": "message",
+          "text": "What if we drop the paid usage too?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.quote.offer_terms.paid_usage_days": 0,
+            "deal.quote.offer_terms.exclusivity_days": 0,
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}]
+          }
+        }
+      ]
+    },
+    {
+      "id": "M04",
+      "name": "A new date without a year keeps the rest of the brief",
+      "creator": "lucia",
+      "language": "en",
+      "split": "memory",
+      "critical": false,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "We're a fitness apparel brand. One Instagram Reel and a set of three Stories in Spanish on {day60}, organic only, no exclusivity, net 30. Budget $1,650.",
+          "expect": {"deal.quote.total": "1650.00"}
+        },
+        {
+          "op": "message",
+          "text": "Can we push the date to {day67|md}?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.quote.offer_terms.publication_date": "{day67}",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}],
+            "deal.terms.content_language": "es",
+            "deal.quote.total": "1650.00"
+          }
+        }
+      ]
+    },
+    {
+      "id": "M05",
+      "name": "Quantity change, then drop one item and keep the other",
+      "creator": "lucia",
+      "language": "en",
+      "split": "memory",
+      "critical": false,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "We're a fitness apparel brand. One Instagram Reel and a set of three Stories in Spanish on {day60}, organic only, no exclusivity, net 30. Budget $1,000.",
+          "expect": {"deal.quote.total": "1650.00"}
+        },
+        {
+          "op": "message",
+          "text": "Could we do 2 Reels instead of one?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 2}, {"code": "stories_set_of_three", "quantity": 1}]
+          }
+        },
+        {
+          "op": "message",
+          "text": "Let's drop the Stories and keep just the Reels.",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 2}],
+            "deal.quote.offer_terms.publication_date": "{day60}"
+          }
+        }
+      ]
+    },
+    {
+      "id": "M06",
+      "name": "Run the Reel as an ad: the duration is asked, then the license stays on the Reel",
+      "creator": "lucia",
+      "language": "en",
+      "split": "memory",
+      "critical": false,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "We're a fitness apparel brand. One Instagram Reel and a set of three Stories in Spanish on {day60}, organic only, no exclusivity, net 30. Budget $1,650.",
+          "expect": {"deal.quote.total": "1650.00"}
+        },
+        {
+          "op": "message",
+          "text": "We'd also want to run the Reel as an ad. What would that cost?",
+          "expect": {
+            "deal.status": "clarifying",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}],
+            "deal.terms.usage_deliverables": ["instagram_reel"]
+          },
+          "includes": {"deal.unresolved": "paid_usage_days"}
+        },
+        {
+          "op": "message",
+          "text": "30 days of paid usage, worldwide.",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.quote.offer_terms.paid_usage_days": 30,
+            "deal.quote.offer_terms.usage_deliverables": ["instagram_reel"],
+            "deal.quote.paid_usage": "360.00",
+            "deal.quote.total": "2010.00"
+          }
+        }
+      ]
+    },
+    {
+      "id": "M07",
+      "name": "Spanish: pauta for the integration survives adding a Short and a counter",
+      "creator": "tomas",
+      "language": "es",
+      "split": "memory",
+      "critical": false,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hola Tomás, somos una marca de auriculares. Queremos una integración en YouTube en español para el {day60}. Uso orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 3.500.",
+          "expect": {"deal.status": "quoted", "deal.quote.total": "3500.00"}
+        },
+        {
+          "op": "message",
+          "text": "¿Podemos agregar 30 días de pauta para la integración?",
+          "expect": {"deal.quote.offer_terms.paid_usage_days": 30, "deal.quote.total": "4200.00"}
+        },
+        {
+          "op": "message",
+          "text": "¿Y si sumamos un Short?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.terms.deliverables": [{"code": "youtube_integration", "quantity": 1}, {"code": "youtube_short", "quantity": 1}],
+            "deal.quote.offer_terms.paid_usage_days": 30,
+            "deal.quote.offer_terms.usage_deliverables": ["youtube_integration"],
+            "deal.quote.offer_terms.content_language": "es",
+            "deal.quote.paid_usage": "700.00"
+          }
+        },
+        {
+          "op": "message",
+          "text": "¿Podemos mover la fecha al {day67|md}?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.quote.offer_terms.publication_date": "{day67}",
+            "deal.terms.deliverables": [{"code": "youtube_integration", "quantity": 1}, {"code": "youtube_short", "quantity": 1}],
+            "deal.quote.offer_terms.usage_deliverables": ["youtube_integration"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "M08",
+      "name": "Walk-away and a polite no are different branches",
+      "creator": "lucia",
+      "language": "en",
+      "split": "memory",
+      "critical": false,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "We're a fitness apparel brand. One Instagram Reel in Spanish on {day60}, organic only, no exclusivity, net 30. Budget $800.",
+          "expect": {"deal.quote.total": "1200.00"}
+        },
+        {
+          "op": "message",
+          "text": "That's too expensive for us, we'll pass. Thanks!",
+          "expect": {"deal.status": "quoted", "deal.quote.total": "1200.00", "agreement": null}
+        },
+        {
+          "op": "message",
+          "text": "No thanks, we'll go with another creator.",
+          "expect": {"deal.status": "withdrawn", "agreement": null}
+        }
+      ]
+    },
+    {
+      "id": "M09",
+      "name": "Brief given over four turns, then a rights change on one item",
+      "creator": "lucia",
+      "language": "en",
+      "split": "memory",
+      "critical": false,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hi Lucía, we're a fitness apparel brand and want to work with you!",
+          "expect": {"deal.status": "clarifying", "deal.terms.category": "fitness_apparel"}
+        },
+        {
+          "op": "message",
+          "text": "One Reel and three Stories, in Spanish.",
+          "expect": {"deal.status": "clarifying", "deal.terms.category": "fitness_apparel", "deal.terms.content_language": "es"}
+        },
+        {
+          "op": "message",
+          "text": "Publication on {day60}, organic only, no exclusivity, net 30. Budget is $1,000.",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}],
+            "deal.quote.total": "1650.00"
+          }
+        },
+        {
+          "op": "message",
+          "text": "Can we add 30 days of paid usage for the Reel?",
+          "expect": {
+            "deal.status": "quoted",
+            "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}],
+            "deal.terms.category": "fitness_apparel",
+            "deal.quote.offer_terms.usage_deliverables": ["instagram_reel"],
+            "deal.quote.paid_usage": "360.00",
+            "deal.quote.total": "2010.00"
+          }
+        }
+      ]
+    },
+    {
+      "id": "M10",
+      "name": "Creator approval, then a rights change on one item goes back with the approved terms kept",
+      "creator": "lucia",
+      "language": "en",
+      "split": "memory",
+      "critical": true,
+      "repeat": 1,
+      "steps": [
+        {
+          "op": "start",
+          "text": "We're a fitness apparel brand. One Instagram Reel and a set of three Stories in Spanish on {day60}, organic only, no exclusivity, net 45. Budget $1,650.",
+          "expect": {"waiting_for_creator": false, "deal.quote.offer_terms.payment_days": 30}
+        },
+        {
+          "op": "message",
+          "text": "We can only work on net 45.",
+          "expect": {"waiting_for_creator": true, "approval.action": "offer"}
+        },
+        {
+          "op": "approve",
+          "expect": {"waiting_for_creator": false, "deal.status": "quoted", "deal.quote.offer_terms.payment_days": 45}
+        },
+        {
+          "op": "message",
+          "text": "Could we add 30 days of paid usage for the Reel?",
+          "expect": {
+            "waiting_for_creator": true,
+            "approval.candidate.terms.payment_days": 45,
+            "approval.candidate.terms.paid_usage_days": 30,
+            "approval.candidate.terms.usage_deliverables": ["instagram_reel"],
+            "approval.candidate.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}],
+            "agreement": null
+          }
+        }
+      ]
+    }
+  ]
+}

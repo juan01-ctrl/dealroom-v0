@@ -1,0 +1,194 @@
+name: Verify Dealroom
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      test-db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: challenge_test
+          POSTGRES_PASSWORD: isolated-test
+          POSTGRES_DB: challenge_test
+        ports: ["55433:5432"]
+        options: --health-cmd "pg_isready -U challenge_test -d challenge_test" --health-interval 3s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.10.12"
+      - run: uv sync --locked --python 3.12
+        working-directory: backend
+      - run: |
+          uv run --locked ruff check .
+          uv run --locked ruff format --check .
+        working-directory: backend
+      - name: Deterministic tests with provider access blocked
+        working-directory: backend
+        env:
+          CHALLENGE_TEST_DATABASE_URL: postgresql://challenge_test:isolated-test@127.0.0.1:55433/challenge_test
+          HTTP_PROXY: http://127.0.0.1:1
+          HTTPS_PROXY: http://127.0.0.1:1
+          ALL_PROXY: http://127.0.0.1:1
+          NO_PROXY: localhost,127.0.0.1
+        run: env -u ANTHROPIC_API_KEY uv run --locked pytest -q
+      - name: Evaluation harness against the model stand-in (checks fixtures, not model quality)
+        working-directory: backend
+        env:
+          CHALLENGE_EVAL_DATABASE_URL: postgresql://challenge_test:isolated-test@127.0.0.1:55433/challenge_test
+          OLLAMA_URL: http://127.0.0.1:11434
+          REPLY_DRAFTING: model
+        run: |
+          nohup python3 ../scripts/stub_model.py 11434 > /tmp/dealroom-model.log 2>&1 &
+          sleep 1
+          env -u ANTHROPIC_API_KEY uv run --locked python -m evals.challenge --provider local \
+            --require-path interpret --require-path read --require-path draft > /tmp/eval-stub.json
+      - name: Stress scenarios that must not regress, against the model stand-in
+        working-directory: backend
+        env:
+          CHALLENGE_EVAL_DATABASE_URL: postgresql://challenge_test:isolated-test@127.0.0.1:55433/challenge_test
+          OLLAMA_URL: http://127.0.0.1:11434
+        run: |
+          env -u ANTHROPIC_API_KEY uv run --locked python -m evals.stress.run --provider local \
+            --kind scripted --tag regression --no-judge --out /tmp/eval-stress-scenarios-stub.json
+      - name: Stress suite against the model stand-in (findings, does not block)
+        continue-on-error: true
+        working-directory: backend
+        env:
+          CHALLENGE_EVAL_DATABASE_URL: postgresql://challenge_test:isolated-test@127.0.0.1:55433/challenge_test
+          OLLAMA_URL: http://127.0.0.1:11434
+        run: env -u ANTHROPIC_API_KEY uv run --locked python -m evals.challenge --provider local --suite stress --trials 1 > /tmp/eval-stress-stub.json
+      - name: Quality suite against the model stand-in (findings, does not block)
+        continue-on-error: true
+        working-directory: backend
+        env:
+          CHALLENGE_EVAL_DATABASE_URL: postgresql://challenge_test:isolated-test@127.0.0.1:55433/challenge_test
+          OLLAMA_URL: http://127.0.0.1:11434
+        run: env -u ANTHROPIC_API_KEY uv run --locked python -m evals.challenge --provider local --suite quality --anchor-date 2026-12-07 > /tmp/eval-quality-stub.json
+      - name: Keep the stand-in evaluation report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-stub
+          path: /tmp/eval-*.json
+          if-no-files-found: ignore
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+        working-directory: frontend
+      - run: npx playwright install --with-deps chromium
+        working-directory: frontend
+      - name: Unit tests, type check and mocked browser tests
+        run: npm test && npm run test:e2e
+        working-directory: frontend
+
+  real-stack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: sandbox
+          POSTGRES_PASSWORD: sandbox
+          POSTGRES_DB: challenge
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U sandbox -d challenge" --health-interval 3s --health-timeout 5s --health-retries 15
+    env:
+      DATABASE_URL: postgresql://sandbox:sandbox@localhost:5432/challenge
+      MODEL_PROVIDER: local
+      OLLAMA_URL: http://127.0.0.1:11434
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.10.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Start the model stand-in, API and worker
+        working-directory: backend
+        run: |
+          uv sync --locked --python 3.12
+          uv run --locked python -m app.challenge.migrate
+          nohup python3 ../scripts/stub_model.py 11434 > /tmp/dealroom-model.log 2>&1 &
+          nohup uv run --locked uvicorn app.challenge.api:app --port 8000 > /tmp/dealroom-api.log 2>&1 &
+          nohup uv run --locked python -m app.challenge.worker > /tmp/dealroom-worker.log 2>&1 &
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:8000/ready
+      - name: Drive the real stack in Chromium
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          nohup npx vite --host 127.0.0.1 --port 5173 > /tmp/dealroom-web.log 2>&1 &
+          curl --retry 30 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:5173/api/ready
+          REAL_STACK_URL=http://127.0.0.1:5173 npx playwright test tests/real-stack.spec.ts
+      - name: Keep real-stack screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: real-stack-screens
+          path: frontend/test-results
+          if-no-files-found: ignore
+      - name: Print service logs
+        if: failure()
+        run: tail -n 80 /tmp/dealroom-*.log
+
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate the one-command stack definition
+        run: |
+          docker compose config --quiet
+          docker compose -f compose.yaml -f compose.test.yaml config --quiet
+
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.10.12"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Audit locked Python runtime dependencies
+        working-directory: backend
+        run: |
+          uv export --locked --no-dev --no-emit-project --format requirements-txt \
+            --output-file "$RUNNER_TEMP/dealroom-requirements.txt" > /dev/null
+          uv tool run --python 3.12 --from pip-audit==2.10.0 pip-audit \
+            --requirement "$RUNNER_TEMP/dealroom-requirements.txt" --strict --disable-pip --require-hashes
+      - name: Audit locked npm dependencies
+        working-directory: frontend
+        run: npm audit --audit-level=high

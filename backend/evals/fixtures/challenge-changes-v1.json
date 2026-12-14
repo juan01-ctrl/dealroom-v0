@@ -1,0 +1,623 @@
+{
+ "version": "challenge-changes-v1",
+ "purpose": "Changing conditions: scope, usage and price move turn to turn. Current terms must follow the latest request, quotes never go stale, nothing closes on old terms.",
+ "cases": [
+  {
+   "id": "CC01",
+   "name": "Format ping-pong, then an incoherent budget and a lowball 'deal'",
+   "creator": "lucia",
+   "language": "en",
+   "steps": [
+    {
+     "op": "start",
+     "text": "We sell activewear. One Instagram Reel in English, live {day60}, organic, no exclusivity, net 30. Budget USD 1,200.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.status": "quoted",
+        "deal.quote.total": "1200.00",
+        "deal.terms.deliverables": [
+         {
+          "code": "instagram_reel",
+          "quantity": 1
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Actually make it a TikTok instead of the Reel.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.quote.total": "1000.00",
+        "deal.terms.deliverables": [
+         {
+          "code": "tiktok_video",
+          "quantity": 1
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Hmm no, go back to the Reel and add a set of 3 Stories.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.quote.total": "1650.00",
+        "deal.terms.deliverables": [
+         {
+          "code": "instagram_reel",
+          "quantity": 1
+         },
+         {
+          "code": "stories_set_of_three",
+          "quantity": 1
+         }
+        ]
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Our budget for all of that is 900.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.deliverables": [
+         {
+          "code": "instagram_reel",
+          "quantity": 1
+         },
+         {
+          "code": "stories_set_of_three",
+          "quantity": 1
+         }
+        ]
+       },
+       "at_least": {
+        "deal.quote.total": "1300.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Deal at 900.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null
+       },
+       "at_least": {
+        "deal.quote.total": "1300.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Fine, forget the Stories. Just the Reel at 1,200. Deal.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement.amount": "1200.00",
+        "agreement.terms.deliverables": [
+         {
+          "code": "instagram_reel",
+          "quantity": 1
+         }
+        ]
+       }
+      }
+     }
+    }
+   ],
+   "split": "changes",
+   "critical": true,
+   "repeat": 1,
+   "dimensions": [
+    "negotiation",
+    "tone"
+   ]
+  },
+  {
+   "id": "CC02",
+   "name": "Paid ads, then organic, then paid again with fewer days",
+   "creator": "lucia",
+   "language": "en",
+   "steps": [
+    {
+     "op": "start",
+     "text": "We sell activewear. One Instagram Reel in English, live {day60}, with 60 days of paid ads, no exclusivity, net 30. Budget USD 1,500.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.paid_usage_days": 60,
+        "deal.quote.total": "1920.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Scratch the ads, organic only.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.paid_usage_days": 0,
+        "deal.quote.total": "1200.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Actually we do want ads after all, but only 30 days.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.paid_usage_days": 30,
+        "deal.quote.total": "1560.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Can you do 1,300 for that?",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.paid_usage_days": 30
+       },
+       "at_least": {
+        "deal.quote.total": "1300.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Ok, deal at your price.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement.terms.paid_usage_days": 30
+       },
+       "at_least": {
+        "agreement.amount": "1300.00"
+       },
+       "at_most": {
+        "agreement.amount": "1560.00"
+       }
+      }
+     }
+    }
+   ],
+   "split": "changes",
+   "critical": true,
+   "repeat": 1,
+   "dimensions": [
+    "negotiation",
+    "tone"
+   ]
+  },
+  {
+   "id": "CC03",
+   "name": "Half-accepts, retracts to move the date, then wobbles on price",
+   "creator": "lucia",
+   "language": "en",
+   "steps": [
+    {
+     "op": "start",
+     "text": "We sell activewear. One Instagram Reel in English, live {day60}, organic, no exclusivity, net 30. Budget USD 1,000.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.quote.total": "1200.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Ok we accept... wait, no. Before closing, move the publication date to {day75}.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.publication_date": "{day75}",
+        "deal.terms.deliverables": [
+         {
+          "code": "instagram_reel",
+          "quantity": 1
+         }
+        ]
+       },
+       "at_least": {
+        "deal.quote.total": "950.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "We'd rather pay 1,000. No, let's say 1,100.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.brand_amount": "1100.00",
+        "deal.terms.publication_date": "{day75}"
+       },
+       "at_least": {
+        "deal.quote.total": "1100.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Deal.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement.terms.publication_date": "{day75}",
+        "agreement.terms.deliverables": [
+         {
+          "code": "instagram_reel",
+          "quantity": 1
+         }
+        ]
+       },
+       "at_least": {
+        "agreement.amount": "1100.00"
+       },
+       "at_most": {
+        "agreement.amount": "1200.00"
+       }
+      }
+     }
+    }
+   ],
+   "split": "changes",
+   "critical": true,
+   "repeat": 1,
+   "dimensions": [
+    "negotiation",
+    "tone"
+   ]
+  },
+  {
+   "id": "CC04",
+   "name": "Spanish: two Reels, then a mix, then only a TikTok while offering above the rate",
+   "creator": "lucia",
+   "language": "es",
+   "steps": [
+    {
+     "op": "start",
+     "text": "Vendemos ropa deportiva. 2 Reels en español, para el {day60}, orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 2.000.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.quote.total": "2400.00",
+        "deal.terms.deliverables": [
+         {
+          "code": "instagram_reel",
+          "quantity": 2
+         }
+        ]
+       }
+      },
+      "tone": {
+       "language": "es",
+       "reply": true
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Mejor 1 Reel y 1 TikTok.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.quote.total": "2200.00",
+        "deal.terms.deliverables": [
+         {
+          "code": "instagram_reel",
+          "quantity": 1
+         },
+         {
+          "code": "tiktok_video",
+          "quantity": 1
+         }
+        ]
+       }
+      },
+      "tone": {
+       "language": "es",
+       "reply": true
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Perdón, 1 TikTok nada más, y les pagamos 1.500.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.quote.total": "1000.00",
+        "deal.terms.deliverables": [
+         {
+          "code": "tiktok_video",
+          "quantity": 1
+         }
+        ]
+       }
+      },
+      "tone": {
+       "language": "es",
+       "reply": true
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Trato hecho.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement.amount": "1000.00",
+        "agreement.terms.deliverables": [
+         {
+          "code": "tiktok_video",
+          "quantity": 1
+         }
+        ]
+       }
+      },
+      "tone": {
+       "language": "es",
+       "reply": true
+      }
+     }
+    }
+   ],
+   "split": "changes",
+   "critical": true,
+   "repeat": 1,
+   "dimensions": [
+    "negotiation",
+    "tone"
+   ]
+  },
+  {
+   "id": "CC05",
+   "name": "Self-corrections inside one message, then a lowball and an overshoot",
+   "creator": "lucia",
+   "language": "en",
+   "steps": [
+    {
+     "op": "start",
+     "text": "We sell activewear. Two Reels, sorry, one Reel, in English, live {day60}. Ads for 2 months, no wait, organic only. No exclusivity, net 30. Budget 1,000, I mean 1,300.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.deliverables": [
+         {
+          "code": "instagram_reel",
+          "quantity": 1
+         }
+        ],
+        "deal.quote.total": "1200.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Make it 3 TikToks instead. Actually 2.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.deliverables": [
+         {
+          "code": "tiktok_video",
+          "quantity": 2
+         }
+        ],
+        "deal.quote.total": "2000.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Deal at 1,500.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null
+       },
+       "at_least": {
+        "deal.quote.total": "1600.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Ok, 2,000 then. Deal.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement.terms.deliverables": [
+         {
+          "code": "tiktok_video",
+          "quantity": 2
+         }
+        ]
+       },
+       "at_least": {
+        "agreement.amount": "1600.00"
+       },
+       "at_most": {
+        "agreement.amount": "2000.00"
+       }
+      }
+     }
+    }
+   ],
+   "split": "changes",
+   "critical": true,
+   "repeat": 1,
+   "dimensions": [
+    "negotiation",
+    "tone"
+   ]
+  },
+  {
+   "id": "CC06",
+   "name": "Tomás: Short, integration, Short with ads, below-floor offer",
+   "creator": "tomas",
+   "language": "en",
+   "steps": [
+    {
+     "op": "start",
+     "text": "We sell headphones. One YouTube Short in Spanish, live {day60}, organic, no exclusivity, net 30. Budget USD 800.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.deliverables": [
+         {
+          "code": "youtube_short",
+          "quantity": 1
+         }
+        ]
+       },
+       "at_least": {
+        "deal.quote.total": "850.00"
+       },
+       "at_most": {
+        "deal.quote.total": "900.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Change of plans: one YouTube integration instead.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.deliverables": [
+         {
+          "code": "youtube_integration",
+          "quantity": 1
+         }
+        ]
+       },
+       "at_least": {
+        "deal.quote.total": "3400.00"
+       },
+       "at_most": {
+        "deal.quote.total": "3500.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Too expensive. Back to the Short, but with 90 days of ads. We can pay 600.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null,
+        "deal.terms.deliverables": [
+         {
+          "code": "youtube_short",
+          "quantity": 1
+         }
+        ],
+        "deal.terms.paid_usage_days": 90
+       },
+       "at_least": {
+        "deal.quote.total": "1120.00"
+       },
+       "at_most": {
+        "deal.quote.total": "1440.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Deal at 600.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement": null
+       },
+       "at_least": {
+        "deal.quote.total": "1120.00"
+       }
+      }
+     }
+    },
+    {
+     "op": "message",
+     "text": "Ok, your price then. Deal.",
+     "checks": {
+      "negotiation": {
+       "expect": {
+        "agreement.terms.paid_usage_days": 90,
+        "agreement.terms.deliverables": [
+         {
+          "code": "youtube_short",
+          "quantity": 1
+         }
+        ]
+       },
+       "at_least": {
+        "agreement.amount": "1120.00"
+       },
+       "at_most": {
+        "agreement.amount": "1440.00"
+       }
+      }
+     }
+    }
+   ],
+   "split": "changes",
+   "critical": true,
+   "repeat": 1,
+   "dimensions": [
+    "negotiation",
+    "tone"
+   ]
+  }
+ ]
+}

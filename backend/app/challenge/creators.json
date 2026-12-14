@@ -1,0 +1,60 @@
+[
+  {
+    "id": "lucia",
+    "name": "Lucía Ferraro",
+    "voice": "Warm, upbeat, short messages and the occasional emoji.",
+    "handle": "@lu.moves",
+    "vertical": "Fitness & wellness",
+    "audience": {"Instagram": 180000, "TikTok": 240000},
+    "content_languages": ["es", "en"],
+    "currency": "USD",
+    "rates": {"instagram_reel": ["1200.00", "950.00"], "stories_set_of_three": ["450.00", "350.00"], "tiktok_video": ["1000.00", "800.00"]},
+    "paid_usage": {"percentage": 30, "maximum_days": 90},
+    "exclusivity": {"percentage": 25, "maximum_days": 60},
+    "bundle": {"minimum_units": 3, "maximum_discount_percentage": 10},
+    "maximum_net_days": 30,
+    "blocked_categories": ["alcohol", "betting", "fast_food", "weight_loss_supplements"],
+    "needs_approval": ["dietary_supplement", "product_only"],
+    "working_terms": {
+      "posting_time": {"en": "She posts when her audience is most active, usually in the early evening; the exact time is set with you once the date is confirmed.", "es": "Publica cuando su audiencia está más activa, normalmente a la tarde-noche; la hora exacta se acuerda con ustedes cuando se confirma la fecha."},
+      "filming": {"en": "She films both at home and outdoors and picks the setting to fit the concept; an outdoor idea like yours can be planned into the shoot.", "es": "Graba tanto en casa como al aire libre y elige el lugar según el concepto; una idea al aire libre como la suya se puede planear en la grabación."},
+      "revisions": {"en": "One round of revisions is included on the script and one on the draft.", "es": "Incluye una ronda de cambios sobre el guion y una sobre el borrador."},
+      "draft_review": {"en": "You see the draft 3 business days before it goes live, with one round of changes.", "es": "Ven el borrador 3 días hábiles antes de publicarse, con una ronda de cambios."},
+      "tag_link": {"en": "Yes: she tags your account and puts your link in the caption.", "es": "Sí: etiqueta su cuenta y pone el link en el texto.", "by_format": {"stories_set_of_three": {"en": "On the Stories, the link goes in a link sticker.", "es": "En las Stories, el link va en un sticker de link."}}},
+      "music": {"en": "She uses music cleared for commercial use, so there are no licensing issues for the post; if you run it as an ad, the track is chosen from a licensed library.", "es": "Usa música habilitada para uso comercial, así que no hay problemas de licencia para la publicación; si la pautan, el tema se elige de una biblioteca con licencia."},
+      "product_use": {"en": "She wears or uses the product on camera in the video, not just shows it, as long as it fits the concept.", "es": "Usa el producto en cámara en el video, no solo lo muestra, siempre que encaje con el concepto."},
+      "samples": {"en": "The shipping address for samples is shared once the agreement is signed.", "es": "La dirección para enviar las muestras se comparte una vez firmado el acuerdo."},
+      "reporting": {"en": "Yes: she sends screenshots of the post's insights (reach, saves, likes) 7 days after it goes live.", "es": "Sí: envía capturas de las métricas de la publicación (alcance, guardados, me gusta) 7 días después de publicarse."}
+    },
+    "active_deal": {"brand": "Hidra", "category": "sports_drinks", "end_date": "2027-01-15"}
+  },
+  {
+    "id": "tomas",
+    "name": "Tomás Ibarra",
+    "voice": "Direct and professional, dry humor, no emojis.",
+    "handle": "TechConTomi",
+    "vertical": "Tech & gaming",
+    "audience": {"YouTube": 420000, "Twitch": 35000},
+    "content_languages": ["es"],
+    "currency": "USD",
+    "rates": {"youtube_integration": ["3500.00", "2800.00"], "youtube_dedicated_video": ["9000.00", "7500.00"], "youtube_short": ["900.00", "700.00"], "twitch_mention": ["600.00", "450.00"]},
+    "paid_usage": {"percentage": 20, "maximum_days": 180},
+    "exclusivity": {"percentage": 30, "maximum_days": 90},
+    "maximum_net_days": 45,
+    "blocked_categories": ["crypto_trading", "betting_casinos", "payday_loans"],
+    "needs_approval": ["youtube_dedicated_video", "short_lead_time", "english_content"],
+    "minimum_lead_days": 7,
+    "working_terms": {
+      "posting_time": {"en": "He publishes when his audience is most active, usually in the evening; the exact time is set with you once the date is confirmed.", "es": "Publica cuando su audiencia está más activa, normalmente a la noche; la hora exacta se acuerda con ustedes cuando se confirma la fecha."},
+      "filming": {"en": "He films in his own studio setup; anything outside it is planned with you in advance.", "es": "Graba en su propio estudio; cualquier cosa fuera de ahí se planea con ustedes de antemano."},
+      "revisions": {"en": "One round of revisions is included on the script and one on the draft.", "es": "Incluye una ronda de cambios sobre el guion y una sobre el borrador."},
+      "draft_review": {"en": "You see the draft 3 business days before it goes live, with one round of changes.", "es": "Ven el borrador 3 días hábiles antes de publicarse, con una ronda de cambios."},
+      "tag_link": {"en": "Yes: he mentions your brand and puts your link in the description.", "es": "Sí: menciona su marca y pone el link en la descripción.", "by_format": {"youtube_short": {"en": "On the Shorts, the link goes in the comment pinned at the top.", "es": "En los Shorts, el link va en el comentario fijado."}}},
+      "music": {"en": "He uses music cleared for commercial use, so there are no licensing issues for the video.", "es": "Usa música habilitada para uso comercial, así que no hay problemas de licencia para el video."},
+      "product_use": {"en": "He uses the product on camera in the video, not just shows it, as long as it fits the concept.", "es": "Usa el producto en cámara en el video, no solo lo muestra, siempre que encaje con el concepto."},
+      "samples": {"en": "The shipping address for samples is shared once the agreement is signed.", "es": "La dirección para enviar las muestras se comparte una vez firmado el acuerdo."},
+      "reporting": {"en": "Yes: he sends screenshots of the video's analytics (views, watch time, clicks) 7 days after it goes live.", "es": "Sí: envía capturas de las métricas del video (vistas, tiempo de visualización, clics) 7 días después de publicarse."}
+    },
+    "active_deal": {"brand": "NovaGear", "category": "gaming_peripherals", "end_date": "2026-12-31"}
+  }
+]

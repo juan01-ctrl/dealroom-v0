@@ -1,0 +1,43 @@
+# Render Blueprint for the hosted demo on Render's free tier, with Claude as the model.
+# ANTHROPIC_API_KEY and APP_PASSWORD are secrets entered in Render, never in git.
+# Free web services sleep after 15 idle minutes, and free Postgres expires after 30 days.
+# To keep it always on, set plan: starter on the service and basic-256mb on the database.
+services:
+  # One service: migrations, the worker and the web app with the API at /api (deploy/render/start.sh).
+  - type: web
+    name: dealroom-web
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./deploy/render/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/ready
+    autoDeployTrigger: commit
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: dealroom-db
+          property: connectionString
+      - key: MODEL_PROVIDER
+        value: claude
+      - key: CLAUDE_MODEL
+        value: claude-haiku-5-5
+      - key: REPLY_DRAFTING
+        value: auto
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # One shared password in front of every page and API route (app/access_gate.py).
+      - key: APP_PASSWORD
+        sync: false
+      - key: WRITES_PER_MINUTE
+        value: "30"
+      - key: WRITES_PER_DAY
+        value: "500"
+
+databases:
+  - name: dealroom-db
+    plan: free
+    region: oregon
+    postgresMajorVersion: "17"
+    databaseName: challenge
+    user: dealroom

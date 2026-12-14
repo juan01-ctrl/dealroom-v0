@@ -1,0 +1,89 @@
+name: Real-model evaluation
+# Started by hand: it calls a real model, so it costs money (Claude) or about an hour of
+# runner time (Qwen3 4B on a CPU). CI itself only runs the model stand-in.
+on:
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: Model the agent runs on
+        type: choice
+        options: [claude, local]
+        default: claude
+      suite:
+        description: Scripted suite, or the stress scenarios
+        type: choice
+        options: [core, stress, memory, quality, tough, replay, changes, families, reliability, stress-scenarios]
+        default: core
+      trials:
+        description: Trials per case (blank keeps each case's own count)
+        type: string
+        default: ""
+      simulated:
+        description: For stress-scenarios, also run the simulated brands and the rubric judge (needs the Claude key)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    services:
+      test-db:
+        image: postgres:17
+        env:
+          POSTGRES_USER: challenge_test
+          POSTGRES_PASSWORD: isolated-test
+          POSTGRES_DB: challenge_test
+        ports: ["55433:5432"]
+        options: --health-cmd "pg_isready -U challenge_test -d challenge_test" --health-interval 3s --health-timeout 5s --health-retries 15
+    env:
+      CHALLENGE_EVAL_DATABASE_URL: postgresql://challenge_test:isolated-test@127.0.0.1:55433/challenge_test
+      OLLAMA_URL: http://127.0.0.1:11434
+      PROVIDER: ${{ inputs.provider }}
+      SUITE: ${{ inputs.suite }}
+      TRIALS: ${{ inputs.trials }}
+      SIMULATED: ${{ inputs.simulated }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.10.12"
+      - run: uv sync --locked --python 3.12
+        working-directory: backend
+      - name: Start Ollama with Qwen3 4B
+        if: inputs.provider == 'local'
+        run: |
+          docker run -d --name ollama -p 11434:11434 ollama/ollama:latest
+          for attempt in $(seq 1 30); do curl -sf http://127.0.0.1:11434/api/tags > /dev/null && break; sleep 2; done
+          docker exec ollama ollama pull qwen3:4b
+      - name: Run the evaluation
+        working-directory: backend
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ "$PROVIDER" = "claude" ] && [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "Add the ANTHROPIC_API_KEY repository secret to evaluate Claude." >&2
+            exit 1
+          fi
+          trials=()
+          if [ -n "$TRIALS" ]; then trials=(--trials "$TRIALS"); fi
+          if [ "$SUITE" = "stress-scenarios" ]; then
+            kind=(--kind scripted --no-judge)
+            if [ "$SIMULATED" = "true" ]; then kind=(); fi
+            uv run --locked python -m evals.stress.run --provider "$PROVIDER" "${kind[@]}" "${trials[@]}" \
+              --revision "$GITHUB_SHA" --out "/tmp/eval-$SUITE-$PROVIDER.json"
+          else
+            uv run --locked python -m evals.challenge --provider "$PROVIDER" --suite "$SUITE" "${trials[@]}" \
+              --revision "$GITHUB_SHA" > "/tmp/eval-$SUITE-$PROVIDER.json"
+          fi
+      - name: Keep the report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eval-${{ inputs.suite }}-${{ inputs.provider }}
+          path: /tmp/eval-*.json
+          if-no-files-found: ignore

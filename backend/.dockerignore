@@ -1,0 +1,12 @@
+*
+!Dockerfile
+!pyproject.toml
+!uv.lock
+!app/
+!app/**
+!challenge_migrations/
+!challenge_migrations/**
+!evals/
+!evals/**
+**/__pycache__/
+**/.env*

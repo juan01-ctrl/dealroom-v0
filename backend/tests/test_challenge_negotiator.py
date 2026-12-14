@@ -1,0 +1,209 @@
+"""The negotiator playbook: Claude writes the whole reply, code keeps the facts."""
+
+import asyncio
+import json
+
+import pytest
+
+from app.challenge.drafting import Written, check_full, draft_reply, draft_request
+from app.challenge.models import EXAMPLES, LOCAL_LEAD_SYSTEM, NEGOTIATOR_SYSTEM, write_prompt
+from app.challenge.workflow import turn_situation
+
+FACTS = (
+    "Special price for 2 TikTok videos in Spanish on February 28, 2027: USD 1,900 (standard rate "
+    "USD 2,000). Terms: organic use only, no exclusivity, net 30. USD 1,800 is below Lucía's rate "
+    "for this scope. Is there room in the budget?"
+)
+
+
+def request(facts=FACTS, brand="1800?", situation=None, history=()):
+    return draft_request(
+        facts,
+        policy={"id": "lucia"},
+        language="en",
+        creator_name="Lucía",
+        brand_message=brand,
+        transcript=list(history) + [{"role": "brand", "text": brand}],
+        situation=situation or {"our_price_before": "2000.00", "our_price": "1900.00"},
+    )
+
+
+def send(written, req=None):
+    async def drafter(_):
+        return written
+
+    return asyncio.run(draft_reply(drafter, req or request(), 10))
+
+
+@pytest.mark.parametrize("example", EXAMPLES, ids=lambda e: f"{e['lang']}-{e['case']}")
+def test_every_playbook_example_passes_the_check(example):
+    req = draft_request(
+        example["facts"],
+        policy={"id": "lucia"},
+        language=example["lang"],
+        creator_name="Lucía",
+        brand_message=example["brand"],
+        transcript=[{"role": "brand", "text": example["brand"]}],
+        situation=example["situation"],
+    )
+    assert check_full(example["reply"], req) is None
+
+
+def test_the_playbook_covers_both_languages_and_never_a_floor():
+    assert {e["lang"] for e in EXAMPLES} == {"en", "es"}
+    assert sum(e["lang"] == "es" for e in EXAMPLES) >= 10
+    assert sum(e["lang"] == "en" for e in EXAMPLES) >= 10
+    assert "floor" not in json.dumps([e["reply"] for e in EXAMPLES]).casefold()
+    assert len(NEGOTIATOR_SYSTEM) < 20000
+    assert len(LOCAL_LEAD_SYSTEM) < 1600
+
+
+def test_a_verified_reply_that_keeps_the_facts_is_sent():
+    reply = (
+        "You came up to USD 1,800, so we can move too: two TikToks in Spanish on February 28, 2027 "
+        "for USD 1,900 instead of the standard USD 2,000, organic only, no exclusivity, net 30. "
+        "Is there room in the budget to meet there?"
+    )
+    outcome = send(Written(reply, True))
+    assert (outcome.reply, outcome.source) == (reply, "model")
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        (
+            "Two TikToks on February 28, 2027 for USD 1,850, organic only, no exclusivity. Is there room?",
+            "new_amount",
+        ),
+        (
+            "Two TikToks on February 28, 2027, organic only, no exclusivity, net 30. Is there room?",
+            "missing_amount",
+        ),
+        (
+            "USD 1,900 instead of USD 2,000, organic only, no exclusivity, net 30. Is there room?",
+            "missing_date",
+        ),
+        (
+            "USD 1,900 on February 28, 2027 (standard USD 2,000), organic only, no exclusivity, net 30.",
+            "missing_question",
+        ),
+        (
+            "USD 1,900 on February 28, 2027 (standard USD 2,000), no exclusivity, net 30, and we'll waive any extras. Room?",
+            "new_business",
+        ),
+        (
+            "That's the best we can do: USD 1,900 on February 28, 2027 (standard USD 2,000), organic only, no exclusivity. Room?",
+            "forbidden",
+        ),
+        (
+            "With 300k followers, USD 1,900 on February 28, 2027 (standard USD 2,000), organic only, no exclusivity. Room?",
+            "forbidden",
+        ),
+        (
+            "Hi Maya, USD 1,900 on February 28, 2027 (standard USD 2,000), organic only, no exclusivity. Room?",
+            "greeting",
+        ),
+        (
+            "Deal confirmed: USD 1,900 on February 28, 2027 (standard USD 2,000), organic only, no exclusivity. Room?",
+            "new_business",
+        ),
+        (
+            "USD 1,900 on February 28, 2027 (standard USD 2,000), includes paid usage and exclusivity, net 30. Room?",
+            "new_business",
+        ),
+    ],
+)
+def test_a_reply_that_changes_the_deal_is_never_sent(reply, reason):
+    outcome = send(Written(reply, True))
+    assert (outcome.reply, outcome.source, outcome.rejected) == (FACTS, "template", reason)
+
+
+def test_negation_flips_are_caught():
+    facts = "The offer doesn't include ownership or sublicensing. Could you confirm the date?"
+    outcome = send(
+        Written("The offer does include ownership or sublicensing. Could you confirm the date?", True),
+        request(facts, brand="Can we own the video?", situation={}),
+    )
+    assert outcome.rejected == "lost_negation"
+
+
+def test_an_unverified_reply_is_never_sent():
+    outcome = send(Written(FACTS.replace("USD 1,900", "USD 1,900"), False))
+    assert (outcome.source, outcome.rejected) == ("template", "unverified")
+
+
+def test_a_reply_identical_to_an_earlier_one_is_not_sent_again():
+    earlier = {"role": "agent", "text": FACTS}
+    outcome = send(Written(FACTS, True), request(history=[earlier]))
+    assert outcome.rejected == "repeated"
+
+
+def test_the_writer_gets_the_situation_and_the_conversation():
+    prompt = json.loads(write_prompt(request()))
+    assert prompt["situation"] == {"our_price_before": "2000.00", "our_price": "1900.00"}
+    assert prompt["conversation"][-1] == {"from": "brand", "text": "1800?"}
+    assert prompt["facts"] == FACTS
+
+
+def test_turn_situation_names_only_numbers_the_brand_wrote_this_turn():
+    negotiation = {"sheet": {"quote": {"total": "1900.00"}, "terms": {"brand_amount": "1800.00"}}}
+    previous = {"quote": {"total": "2000.00"}, "highest_brand_amount": "10.00"}
+    assert turn_situation(negotiation, previous, "1800?") == {
+        "our_price_before": "2000.00",
+        "our_price": "1900.00",
+        "brand_amount": "1800.00",
+        "brand_best_before": "10.00",
+        "package_changed": False,
+    }
+    assert turn_situation(negotiation, previous, "ok, deal")["brand_amount"] is None
+
+
+# The Qwen leads that reached the chat on Dec 9 (changing-conditions run of #55).
+@pytest.mark.parametrize(
+    ("lead", "brand", "situation", "reason"),
+    [
+        (
+            "Hecho, pasamos a TikTok.",
+            "Actually make it a TikTok instead of the Reel.",
+            {},
+            "wrong_language",
+        ),
+        (
+            "Lucía doesn't do Stories.",
+            "go back to the Reel and add a set of 3 Stories",
+            {},
+            "invalid_courtesy",
+        ),
+        (
+            "You came up to USD 600.",
+            "We can pay 600.",
+            {"brand_amount": "600.00", "brand_best_before": "800.00"},
+            "wrong_direction",
+        ),
+        (
+            "Subieron a USD 1,500.",
+            "1 TikTok nada más, y les pagamos 1.500",
+            {"brand_amount": "1500.00", "brand_best_before": "2000.00"},
+            "wrong_language",
+        ),
+    ],
+)
+def test_leads_with_wrong_language_direction_or_claims_are_dropped(lead, brand, situation, reason):
+    async def drafter(_):
+        return lead
+
+    req = request(facts="Lucía's rate stays at USD 1,200.", brand=brand, situation=situation)
+    outcome = asyncio.run(draft_reply(drafter, req, 10))
+    assert (outcome.source, outcome.rejected) == ("template", reason)
+
+
+def test_a_lead_that_names_the_right_direction_is_sent():
+    async def drafter(_):
+        return "You came up to USD 1,800."
+
+    req = request(
+        facts="Lucía's rate stays at USD 2,000.",
+        brand="1800?",
+        situation={"brand_amount": "1800.00", "brand_best_before": "1500.00"},
+    )
+    assert asyncio.run(draft_reply(drafter, req, 10)).source == "model"
