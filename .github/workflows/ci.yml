@@ -184,11 +184,29 @@ jobs:
           node-version: 22
       - name: Audit locked Python runtime dependencies
         working-directory: backend
+        env:
+          # Waiver for orjson 3.13.0 (PYSEC-2026-4403..4406): no patched release
+          # exists yet, and it cannot be removed because langgraph_sdk imports it.
+          # The app never calls orjson at runtime: LangSmith tracing, the
+          # langgraph_sdk client and PostgresStore are all unused. The waiver is
+          # pinned to this version and expires on the date below, so the job
+          # fails and forces a re-check.
+          ORJSON_WAIVER_UNTIL: "2027-01-31"
         run: |
+          if [ "$(date -u +%F)" \> "$ORJSON_WAIVER_UNTIL" ]; then
+            echo "::error::orjson advisory waiver expired on $ORJSON_WAIVER_UNTIL; upgrade orjson or renew it"
+            exit 1
+          fi
           uv export --locked --no-dev --no-emit-project --format requirements-txt \
             --output-file "$RUNNER_TEMP/dealroom-requirements.txt" > /dev/null
+          if ! grep -q '^orjson==3\.13\.0 ' "$RUNNER_TEMP/dealroom-requirements.txt"; then
+            echo "::error::orjson is no longer 3.13.0; re-check the advisories and drop the waiver"
+            exit 1
+          fi
           uv tool run --python 3.12 --from pip-audit==2.10.0 pip-audit \
-            --requirement "$RUNNER_TEMP/dealroom-requirements.txt" --strict --disable-pip --require-hashes
+            --requirement "$RUNNER_TEMP/dealroom-requirements.txt" --strict --disable-pip --require-hashes \
+            --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
       - name: Audit locked npm dependencies
         working-directory: frontend
         run: npm audit --audit-level=high
