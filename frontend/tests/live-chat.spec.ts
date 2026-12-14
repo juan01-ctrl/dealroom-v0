@@ -19,15 +19,21 @@ test("opens brand chat and resumes streaming after a lost connection", async ({ 
   ] }));
   await page.route("**/api/conversations", (route) =>
     route.fulfill({ status: 202, json: { conversation_id: "conversation", action_id: "job" } }));
+  // After reply.done the page reloads the snapshot, which by then holds the finished reply.
+  let done = false;
   await page.route("**/api/conversations/conversation", (route) => route.fulfill({ json: {
-    id: "conversation", brand_name: "Harbor", creator_id: "lucia", last_event_id: 1,
-    pending_action_id: "job", failed_action_id: null, messages: [{ id: 10, role: "brand", text: "Let's work together." }],
+    id: "conversation", brand_name: "Harbor", creator_id: "lucia", last_event_id: done ? 4 : 1,
+    pending_action_id: done ? null : "job", failed_action_id: null, messages: [
+      { id: 10, role: "brand", text: "Let's work together." },
+      ...done ? [{ id: 11, role: "agent", text: "Which deliverables and dates?" }] : [],
+    ],
   } }));
   await page.route("**/api/conversations/conversation/events?*", async (route) => {
     connections += 1;
     if (connections === 1) await expect(page.getByText("Thinking…")).toBeVisible();
     if (connections > 1) expect(new URL(route.request().url()).searchParams.get("after")).toBe("2");
     const events = connections === 1 ? frames.slice(0, 1) : frames.slice(1);
+    done = connections > 1;
     return route.fulfill({
       contentType: "text/event-stream",
       body: "retry: 50\n\n" + events.map(
@@ -54,9 +60,13 @@ test("says the connection is lost after repeated drops and reconnects on request
   await page.route("**/api/creators", (route) => route.fulfill({ json: [{ id: "lucia", name: "Lucía Ferraro" }] }));
   await page.route("**/api/conversations", (route) =>
     route.fulfill({ status: 202, json: { conversation_id: "conversation", action_id: "job" } }));
+  let done = false;
   await page.route("**/api/conversations/conversation", (route) => route.fulfill({ json: {
-    id: "conversation", brand_name: "Harbor", creator_id: "lucia", last_event_id: 1,
-    pending_action_id: "job", failed_action_id: null, messages: [{ id: 10, role: "brand", text: "Let's work together." }],
+    id: "conversation", brand_name: "Harbor", creator_id: "lucia", last_event_id: done ? 3 : 1,
+    pending_action_id: done ? null : "job", failed_action_id: null, messages: [
+      { id: 10, role: "brand", text: "Let's work together." },
+      ...done ? [{ id: 11, role: "agent", text: "Back online." }] : [],
+    ],
   } }));
   let online = false;
   let connections = 0;
@@ -67,6 +77,7 @@ test("says the connection is lost after repeated drops and reconnects on request
       { id: 2, action_id: "job", type: "reply.delta", data: { message_id: 11, offset: 0, text: "Back online." } },
       { id: 3, action_id: "job", type: "reply.done", data: { message_id: 11 } },
     ];
+    done = true;
     return route.fulfill({
       contentType: "text/event-stream",
       body: frames.map((frame) => `id: ${frame.id}\ndata: ${JSON.stringify(frame)}\n\n`).join(""),
