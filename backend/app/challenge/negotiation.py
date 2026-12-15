@@ -1785,12 +1785,16 @@ def is_filtered(source: str, previous: DealSheet, reading: TurnReading, intent) 
     A conversation that already has a quote is kept: a stray message mid-negotiation gets a
     question, not a filter. The model's spam reading alone never drops a message that claims
     the creator's approval or asks for their quote, rate or floor: an authority injection
-    still gets a guarded reply.
+    still gets a guarded reply. Nor does it drop a reply the agent is waiting for: after it
+    asked something ("¿Y dónde sería?" after a request for the event's place), a short
+    follow-up is part of the conversation, whatever a small model calls it.
     """
     if previous.quote:
         return False
+    awaiting = bool(previous.last_asked or previous.pending_question or previous.pending_requirements)
     model_spam = (
         intent in {"spam", "nonsense"}
+        and not awaiting
         and not (reading.patch.keys() & {"deliverables", "publication_date", "category"})
         and not first_match(CREATOR_DEAL_CLAIM, source)
     )

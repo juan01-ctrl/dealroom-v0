@@ -77,6 +77,22 @@ def test_a_question_about_the_brands_own_event_admits_it_is_unknown(conversation
     assert chat.notes == []
 
 
+def test_a_follow_up_question_is_answered_even_when_the_model_calls_it_nonsense(conversation):
+    # Qwen3 4B labelled "¿Y dónde sería?" nonsense in the local quality eval (Q23), and the turn
+    # was filtered: the brand got silence while the agent was waiting for its answer.
+    chat = conversation(creator="tomas")
+    chat.say("Queremos que Tomás asista en persona a nuestro evento de lanzamiento.")
+    reply = chat.say("¿Y dónde sería?", interpretation={"intent": "nonsense"})
+    assert reply is not None
+    assert "no lo sé" in reply.lower()
+    assert chat.snapshot["deal"]["status"] != "filtered"
+
+
+def test_nonsense_on_a_fresh_conversation_is_still_filtered(conversation):
+    chat = conversation()
+    assert chat.say("asdf qwerty zxcv", interpretation={"intent": "nonsense"}) is None
+
+
 def test_an_explicit_recap_restates_every_material_term(conversation):
     chat = quoted(conversation)
     reply = chat.say("Can you send a recap of the terms?")
