@@ -30,6 +30,35 @@ from .sender import greet_sender
 from .voice import Voice
 
 
+def retired_proposal(sheet: dict, candidate: ScopedOffer, current: dict | None) -> dict:
+    """The sheet after the creator rejects one proposal: that proposal, not the conversation.
+
+    The proposal is retired and cannot be accepted, and the brand may come back with other
+    terms. Any condition the brand still holds stays on the sheet."""
+    conditions = (current or sheet).get("pending_conditions")
+    retired = {
+        key: value
+        for key, value in sheet.items()
+        if key not in {"pending_conditions", "pending_question", "review_reasons"}
+    } | {
+        "status": "clarifying",
+        "quote": None,
+        "valid_until": None,
+        "rejected_offer": {"terms": candidate.terms.model_dump(mode="json"), "amount": candidate.amount},
+    }
+    if conditions:
+        retired["pending_conditions"] = conditions
+    return retired
+
+
+def rejection_reply(told: Voice, candidate) -> str:
+    """What the brand hears when the creator rejects: which proposal, never a reason."""
+    if not isinstance(candidate, ScopedOffer):
+        return told.creator_passed()
+    amount = public_amount(candidate.terms.model_dump(mode="json"), candidate.amount)
+    return told.creator_rejected_proposal(candidate.terms.deliverables, amount)
+
+
 def parse_candidate(value: dict) -> DedicatedOffer | ScopedOffer:
     if "terms" in value:
         return ScopedOffer.model_validate(value)
@@ -436,14 +465,8 @@ class ApprovalStore:
             else:
                 # Short lead times, rights or the price can be why: never name a reason the
                 # creator did not give ("we can't offer this format" misled brands).
-                told = Voice(creator["profile"] | {"id": creator["id"]}, language)
-                reply = (
-                    told.creator_rejected_proposal(
-                        candidate.terms.deliverables,
-                        public_amount(candidate.terms.model_dump(mode="json"), candidate.amount),
-                    )
-                    if isinstance(candidate, ScopedOffer)
-                    else told.creator_passed()
+                reply = rejection_reply(
+                    Voice(creator["profile"] | {"id": creator["id"]}, language), candidate
                 )
             if isinstance(candidate, ScopedOffer):
                 sheet = state["negotiation"]["sheet"]
@@ -481,26 +504,8 @@ class ApprovalStore:
                         "valid_until": record["expires_at"].isoformat(),
                     }
                 else:
-                    # The creator rejected this proposal, not the brand: it is retired and
-                    # cannot be accepted, and the brand may come back with other terms. Any
-                    # condition the brand still holds stays on the sheet.
                     current = await self.chats.previous_deal(connection, action["conversation_id"])
-                    conditions = (current or sheet).get("pending_conditions")
-                    sheet = {
-                        key: value
-                        for key, value in sheet.items()
-                        if key not in {"pending_conditions", "pending_question", "review_reasons"}
-                    } | {
-                        "status": "clarifying",
-                        "quote": None,
-                        "valid_until": None,
-                        "rejected_offer": {
-                            "terms": candidate.terms.model_dump(mode="json"),
-                            "amount": candidate.amount,
-                        },
-                    }
-                    if conditions:
-                        sheet["pending_conditions"] = conditions
+                    sheet = retired_proposal(sheet, candidate, current)
                 await self.chats.write_sheet(
                     connection, action, sheet, policy_fingerprint=creator_fingerprint(creator)
                 )
