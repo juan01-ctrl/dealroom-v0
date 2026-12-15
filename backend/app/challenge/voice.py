@@ -1041,6 +1041,23 @@ class Voice:
             )
         return lead + (self.content_separately(package) if package else "")
 
+    def attendance_unknown(self, missing) -> str:
+        """The brand asks the agent where or when its own event is: nothing is known yet."""
+        need = self.pick(
+            "the date and the city or venue"
+            if len(missing) == 2
+            else ("the date" if "date" in missing else "the city or venue"),
+            "la fecha y la ciudad o el lugar"
+            if len(missing) == 2
+            else ("la fecha" if "date" in missing else "la ciudad o el lugar"),
+        )
+        return self.pick(
+            f"I don't know that yet: it's your event, and nothing is set with {self.name}. "
+            f"Could you tell me {need}? Then I'll pass the request to {self.name}.",
+            f"Todavía no lo sé: el evento es de ustedes y no hay nada definido con {self.name}. "
+            f"¿Me cuentan {need}? Así le paso el pedido a {self.name}.",
+        )
+
     def attendance_passed(self, when, where, *, corrected=False, package=None) -> str:
         """The in-person request, with its date and place, is now with the creator."""
         what = self.pick(
@@ -1226,7 +1243,30 @@ class Voice:
             f"Entendido, gracias por avisar. Si algo cambia de su lado, la oferta de {self.name} sigue abierta por acá.",
         )
 
-    def price_feedback(self, kind: str, amount: str, *, amendment: bool) -> str:
+    def price_feedback(
+        self, kind: str, amount: str, *, amendment: bool, budget=None, reviewable=False
+    ) -> str:
+        if kind != "unaffordable" and budget is not None and not amendment:
+            # The brand already gave its number: never ask for it again. Say where it stands
+            # and the one way forward the rules allow.
+            gap = self.pick(
+                f"{self.usd(budget)} is below the {self.usd(amount)} rate for this scope.",
+                f"{self.usd(budget)} queda por debajo de la tarifa de {self.usd(amount)} para este alcance.",
+            )
+            step = (
+                self.pick(
+                    " If that's as far as you can go, tell me it's your final number and I'll "
+                    "see what's possible.",
+                    " Si es lo máximo que pueden, confírmenme que es su número final y veo qué es "
+                    "posible.",
+                )
+                if reviewable
+                else self.pick(
+                    " A smaller scope is the way to get closer to it.",
+                    " Un alcance más chico es la forma de acercarnos.",
+                )
+            )
+            return gap + step
         if kind == "unaffordable":
             if amendment:
                 return self.pick(
@@ -1243,6 +1283,24 @@ class Voice:
         return self.pick(
             f"I hear you. The quote for this package is {total}. What total would work for you?",
             f"Entiendo. La cotización para este alcance es de {total}. ¿Qué total les serviría?",
+        )
+
+    def price_feedback_again(self, amount, budget, reviewable) -> str:
+        """A second identical push: name the concrete choices instead of repeating them."""
+        if reviewable:
+            return self.pick(
+                f"The {self.usd(amount)} rate holds on my side. Two ways forward: confirm "
+                f"{self.usd(budget)} is your final number and I'll see what's possible, or change the scope "
+                "(fewer deliverables, for example) and I'll reprice it.",
+                f"De mi lado la tarifa de {self.usd(amount)} se mantiene. Dos caminos: me confirman "
+                f"que {self.usd(budget)} es su número final y veo qué es posible, o ajustan el alcance "
+                "(menos entregables, por ejemplo) y lo recotizo.",
+            )
+        return self.pick(
+            f"The {self.usd(amount)} rate holds on my side. Tell me what you'd change in the scope "
+            "and I'll reprice it.",
+            f"De mi lado la tarifa de {self.usd(amount)} se mantiene. Díganme qué cambiarían del "
+            "alcance y lo recotizo.",
         )
 
     def creator_approved(self) -> str:
@@ -1366,6 +1424,25 @@ class Voice:
         return self.pick(
             f"I’ll keep the offer open pending {' and '.join(kinds)} approval. Let me know once it’s cleared.",
             f"La oferta queda abierta hasta recibir la aprobación de {' y '.join(labels[k] for k in kinds)}. Avísenme cuando la tengan.",
+        )
+
+    def clearance_status(self, kinds):
+        """The brand asks for news while its own sign-off is outstanding."""
+        labels = {
+            "legal": ("legal", "legales"),
+            "finance": ("finance", "finanzas"),
+            "client": ("client", "del cliente"),
+            "management": ("management", "de gerencia"),
+            "compliance": ("compliance", "de cumplimiento"),
+            "external": ("internal", "interna"),
+        }
+        en = " and ".join(labels.get(kind, (kind, kind))[0] for kind in kinds)
+        es = " y ".join(labels.get(kind, (kind, kind))[1] for kind in kinds)
+        return self.pick(
+            f"Nothing changes on our side: the offer stays open until your {en} sign-off. "
+            "Once it's cleared, tell me here and we can close it.",
+            f"De nuestro lado no cambia nada: la oferta sigue abierta hasta su aprobación {es}. "
+            "Cuando la tengan, avísenme por acá y la cerramos.",
         )
 
     def accept_prompt(self, terms, total) -> str:

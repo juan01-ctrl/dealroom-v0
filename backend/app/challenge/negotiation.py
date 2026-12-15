@@ -2203,6 +2203,10 @@ INFORMATION_TOPICS = {
     "rights": (
         r"\b(?:which usage rights"
         r"|(?:does (?:this|the) (?:quote|offer|package) include|is) (?:the )?(?:paid usage|whitelisting)"
+        # "Does that include usage?", "¿Eso incluye la pauta?": what the standing offer covers.
+        r"|(?:does|would|will) (?:that|this|it|the (?:quote|offer|package|price)) (?:include|cover)"
+        r" (?:any |the )?(?:paid )?(?:usage|ads|ad rights|whitelisting)"
+        r"|(?:eso |esto |la oferta |el precio )?(?:incluye|cubre) (?:el |la )?(?:uso|pauta|derechos)"
         r"|(?:la )?pauta (?:est[aá]|viene) incluida|uso org[aá]nico\?|qui[eé]n puede pautar)\b"
     ),
     "ownership": r"\b(?:own the copyright|buy the content outright|who owns the content|copyright transfer)\b",
@@ -2456,6 +2460,12 @@ def information_reply(topic, voice, quote, source="", notes=None) -> str:
             if topic == "rights_account":
                 return account
             details = f"{details} {account}"
+        elif (extra := renewal_price(quote, voice.policy)) is not None:
+            # Organic only: the answer names what paid usage would add, the relevant cost.
+            details += voice.pick(
+                f" Paid usage is extra: 30 days would add {voice.usd(extra)}.",
+                f" La pauta es aparte: 30 días suman {voice.usd(extra)}.",
+            )
         return details
     if topic == "breakdown":
         fees = voice.rights(terms, quote)
@@ -2848,6 +2858,7 @@ def cover_questions(
             extras
             or topic
             or refused
+            or answered == "event_logistics"
             or asks_if_bot(question)
             or asks_price(sentence, price_quotes)
             # "Can she also come to our store?": the requirements step answers it.
@@ -3637,6 +3648,12 @@ def negotiate(*args, **kwargs):
                         f" Which package is under review, the current offer or the {amount} alternative?",
                         f" ¿Qué paquete están revisando, la oferta actual o la alternativa de {amount}?",
                     )
+            elif not revised and first_match(REVIEW_STATUS, source):
+                # "Any update?" while the brand's own sign-off is outstanding: they owe it.
+                outcome["reply"] = voice.clearance_status([item.kind for item in pending])
+            elif not revised:
+                # The offer did not move: the condition is the news, not the price again.
+                outcome["reply"] = note
             else:
                 reply = voice.without_price_invitation(outcome["reply"], sheet["quote"]["total"])
                 outcome["reply"] = f"{reply} {note}".strip()
@@ -4175,9 +4192,21 @@ def standing_offer_reply(turn: Turn):
             return preserve(voice.review_pending(again=prior.said("review_pending")))
         if prior.quote and not is_withdrawal(source):
             if feedback := budget_feedback(source):
-                return preserve(
-                    voice.price_feedback(feedback, prior.quote["total"], amendment=prior.baseline_frozen)
+                budget = prior.terms.brand_amount
+                reviewable = budget is not None and Decimal(budget) >= LOWBALL_SHARE * Decimal(
+                    prior.quote["total"]
                 )
+                said = voice.price_feedback(
+                    feedback,
+                    prior.quote["total"],
+                    amendment=prior.baseline_frozen,
+                    budget=budget,
+                    reviewable=reviewable,
+                )
+                if said == turn.last_reply and budget is not None:
+                    # The same push twice: the next step, not the same sentences again.
+                    said = voice.price_feedback_again(prior.quote["total"], budget, reviewable)
+                return preserve(said)
             if is_refusal(source):
                 return preserve(voice.refused())
             if ack and not grammar_target:
@@ -4389,6 +4418,10 @@ def ending_reply(turn: Turn):
 
 
 EVENT_FIELDS = {"date": "event_date", "place": "event_location"}
+EVENT_LOGISTICS_QUESTION = (
+    r"\b(?:where|when|what date|which (?:city|venue|day)|d[oó]nde|cu[aá]ndo|qu[eé] (?:fecha|d[ií]a|ciudad|lugar))\b"
+    r"[^?]*\?"
+)
 
 
 def content_date(text: str, today, language: str):
@@ -4439,7 +4472,7 @@ def attendance_reply(turn: Turn, settled: SettledRequirements):
         exclude=(voice.name,),
     )
     package = voice.package(turn.sheet.terms.deliverables) if turn.sheet.terms.deliverables else None
-    note = None
+    note, asks_back = None, False
     if item.escalated:
         changed = {
             field: value
@@ -4453,7 +4486,9 @@ def attendance_reply(turn: Turn, settled: SettledRequirements):
         note, missing = attendance_note(updated, corrected=True), []
     else:
         # A turn about something else ("could he do a TikTok?") leaves the request open.
-        if not (fresh or cue or when or where or item in settled.insisting):
+        # "¿Y dónde sería?": the brand asks the agent for the event's own logistics.
+        asks_back = bool(first_match(EVENT_LOGISTICS_QUESTION, text)) and not (when or where)
+        if not (fresh or cue or when or where or asks_back or item in settled.insisting):
             return None
         updated = item.model_copy(
             update={
@@ -4462,7 +4497,9 @@ def attendance_reply(turn: Turn, settled: SettledRequirements):
             }
         )
         missing = [key for key, field in EVENT_FIELDS.items() if not getattr(updated, field)]
-        if missing:
+        if missing and asks_back:
+            reply = voice.attendance_unknown(missing)
+        elif missing:
             again = asked and not (when or where)
             reply = voice.attendance_details(missing, again=again, package=package)
         else:
@@ -4503,7 +4540,9 @@ def attendance_reply(turn: Turn, settled: SettledRequirements):
             "last_asked": [EVENT_FIELDS[key] for key in missing] or None,
         }
     )
-    outcome = result(held, "clarifying", reply, tier=1)
+    outcome = result(held, "clarifying", reply, tier=1) | (
+        {"answered_topic": "event_logistics"} if asks_back else {}
+    )
     return outcome | ({"escalated": True, "creator_note": note} if note else {})
 
 

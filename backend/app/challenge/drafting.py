@@ -206,7 +206,16 @@ BUSINESS = re.compile(
     r"\b(?:waive\w*|free|gratis|discount\w*|descuento\w*|guarantee\w*|garantiz\w*|promis\w*|"
     r"prome\w*|confirmed|confirmad[oa]|agreed|acordad[oa]|recorded|registrad[oa]|deal|trato|"
     r"cerrad[oa]|escalat\w*|approved|aprobad[oa]|sent|enviad[oa]|invoice|factura|bonus|extra|"
-    r"exclusiv\w*|paid|pago|pauta|ads|whitelist\w*|deadline|plazo|today|hoy|tomorrow|mañana)\b",
+    r"exclusiv\w*|paid|pago|pauta|ads|whitelist\w*|deadline|plazo|today|hoy|tomorrow|mañana|"
+    # A promised email or contract, or a booking: actions the agent never takes on its own.
+    r"e-?mail\w*|correo\w*|contract\w*|contrato\w*|book(?:ed|ing)|reservad[oa]|reserv[ae]\w*|"
+    r"schedul\w*|agendad[oa])\b",
+    re.IGNORECASE,
+)
+# Who the brand is waiting on before it can close ("pending legal approval"): a reply that drops
+# the sign-off drops the condition.
+SIGN_OFF = re.compile(
+    r"\b(?:legal|finance|finanzas|compliance|cumplimiento|management|gerencia|client|cliente)\b",
     re.IGNORECASE,
 )
 ASSENT = re.compile(
@@ -311,6 +320,10 @@ def check_full(text: str, request: "DraftRequest") -> str | None:
     }
     if any(word.casefold() not in allowed for word in BUSINESS.findall(reply)):
         return "new_business"
+    if {word.casefold() for word in SIGN_OFF.findall(facts)} - {
+        word.casefold() for word in SIGN_OFF.findall(reply)
+    }:
+        return "missing_condition"
     if len(NEGATION.findall(reply)) < len(NEGATION.findall(facts)) - len(
         NEGATION.findall(request.brand_message)
     ):
