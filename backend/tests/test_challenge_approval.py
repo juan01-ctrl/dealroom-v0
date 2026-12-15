@@ -277,3 +277,89 @@ def test_simultaneous_brand_update_and_creator_decision_cannot_publish_old_terms
 
     run(worker, {"language": "en", "missing": ["deliverables"]})
     assert all("9,000" not in item["text"] for item in messages(client, chat))
+
+
+@pytest.mark.parametrize(
+    ("instruction", "amount"),
+    [(None, "9000.00"), ("Offer USD 8500", "8500.00"), ("Offer USD 7000", "7000.00")],
+)
+@pytest.mark.parametrize(
+    "reading",
+    [
+        None,
+        {"language": "en", "intent": "business", "act": "accept", "accept_target": "current_offer"},
+        {"language": "en", "intent": "business", "act": "accept", "accept_target": "unclear"},
+    ],
+    ids=["grammar", "model_current", "model_unclear"],
+)
+def test_bare_deal_in_chat_closes_the_offer_the_creator_approved(
+    approval_chat, instruction, amount, reading
+):
+    from test_challenge_close import snapshot
+
+    client, source, worker, _ = approval_chat
+    chat = create_case(client, source)
+    run(worker)
+    approval = current_approval(client)
+    if instruction:
+        assert decide(client, approval, "instruct", instruction=instruction).status_code == 202
+        run(worker)
+        approval = current_approval(client)
+        assert approval["candidate"]["amount"] == amount
+    assert decide(client, approval).status_code == 202
+    run(worker)
+    published = snapshot(client, chat)
+    assert published["confirmable"], published["messages"][-1]["text"]
+    assert published["deal"]["quote"]["total"] == amount
+    sent = client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "Deal"},
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert sent.status_code == 202
+    run(worker, {"language": "en", "missing": []}, reading=reading)
+    state = snapshot(client, chat)
+    assert state["agreement"] is not None, state["messages"][-1]["text"]
+    assert state["agreement"]["amount"] == amount
+    assert state["agreement"]["terms"] == published["deal"]["quote"]["offer_terms"]
+    assert "more time" not in state["messages"][-1]["text"]
+
+
+@pytest.mark.parametrize("assent", ["Deal", "Deal.", "Acepto", "Sounds good"])
+def test_bare_assent_closes_a_final_offer_under_the_floor_the_creator_approved(approval_chat, assent):
+    # Live retest R1: after the creator approved USD 800 under her floor, "Deal" got a holding
+    # reply because the reply guard did not count her approval.
+    from datetime import UTC, datetime, timedelta
+
+    from test_challenge_close import INTERPRET, open_offer, snapshot
+    from test_challenge_close import headers as brand_headers
+
+    client, _, worker, _ = approval_chat
+    day = (datetime.now(UTC).date() + timedelta(days=60)).isoformat()
+    chat = open_offer(
+        client,
+        worker,
+        source=f"Fitness apparel brand. One Instagram Reel in Spanish on {day}, "
+        "organic only, no exclusivity, net 30. Our final budget is USD 800.",
+    )
+    client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "USD 800 is our final budget."},
+        headers=brand_headers(str(uuid4())),
+    )
+    run(worker, INTERPRET)
+    [pending] = client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json()
+    assert decide(client, pending, actor="lucia", owner="lucia").status_code == 202
+    run(worker)
+    published = snapshot(client, chat)
+    assert published["confirmable"], published["messages"][-1]["text"]
+    assert published["deal"]["quote"]["total"] == "800.00"
+    sent = client.post(
+        f"/conversations/{chat}/messages", json={"message": assent}, headers=brand_headers(str(uuid4()))
+    )
+    assert sent.status_code == 202
+    run(worker, INTERPRET)
+    state = snapshot(client, chat)
+    assert state["agreement"] is not None, state["messages"][-1]["text"]
+    assert state["agreement"]["amount"] == "800.00"
+    assert "more time" not in state["messages"][-1]["text"]
