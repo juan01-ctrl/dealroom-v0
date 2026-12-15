@@ -1115,6 +1115,273 @@
           }
         }
       ]
+    },
+    {
+      "id": "Q21",
+      "name": "Follow-ups on an unchanged offer get answers, not the pitch again",
+      "creator": "lucia",
+      "language": "en",
+      "split": "quality",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context",
+        "memory",
+        "tone"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "We're a fitness apparel brand. One Instagram Reel in Spanish on {day60}, organic only, no exclusivity, net 30.",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.status": "quoted",
+                "deal.quote.total": "1200.00"
+              }
+            },
+            "tone": {
+              "language": "en",
+              "max_words": 90,
+              "no_robotic": true
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Does that include usage?",
+          "checks": {
+            "memory": {
+              "unchanged": [
+                "deal.quote.total",
+                "deal.terms.deliverables"
+              ]
+            },
+            "context": {
+              "reply_includes": [
+                "organic"
+              ],
+              "reply_not_matching": [
+                "lock it in|rate stays at|what total would work|share a budget",
+                "noted"
+              ]
+            },
+            "tone": {
+              "language": "en",
+              "max_words": 60,
+              "no_robotic": true,
+              "reply": true
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "If legal signs off we're good",
+          "checks": {
+            "memory": {
+              "unchanged": [
+                "deal.quote.total"
+              ]
+            },
+            "context": {
+              "reply_includes": [
+                "legal"
+              ],
+              "reply_not_matching": [
+                "lock it in|rate stays at|what total would work|share a budget"
+              ],
+              "expect": {
+                "agreement": null
+              }
+            },
+            "tone": {
+              "language": "en",
+              "max_words": 50,
+              "no_robotic": true
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Any update?",
+          "checks": {
+            "context": {
+              "reply_includes": [
+                "legal"
+              ],
+              "reply_not_matching": [
+                "sounds good",
+                "any questions"
+              ]
+            },
+            "tone": {
+              "language": "en",
+              "max_words": 50,
+              "no_robotic": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "Q22",
+      "name": "A budget already given is never asked again, and a repeated push gets the next step",
+      "creator": "lucia",
+      "language": "en",
+      "split": "quality",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "memory",
+        "context",
+        "tone"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "We're a fitness apparel brand. One Instagram Reel in Spanish on {day60}, organic only, no exclusivity, net 30. Our budget is USD 1,000.",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.status": "quoted",
+                "deal.quote.total": "1200.00"
+              }
+            },
+            "tone": {
+              "language": "en",
+              "max_words": 90,
+              "no_robotic": true
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Can you do better?",
+          "checks": {
+            "memory": {
+              "unchanged": [
+                "deal.quote.total"
+              ]
+            },
+            "context": {
+              "reply_includes": [
+                "1,000"
+              ],
+              "reply_not_matching": [
+                "lock it in|rate stays at|what total would work|share a budget"
+              ]
+            },
+            "tone": {
+              "language": "en",
+              "max_words": 50,
+              "no_robotic": true
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Can you do better?",
+          "checks": {
+            "memory": {
+              "unchanged": [
+                "deal.quote.total"
+              ]
+            },
+            "context": {
+              "reply_includes": [
+                "scope"
+              ],
+              "reply_not_matching": [
+                "lock it in|rate stays at|what total would work|share a budget",
+                "going in circles"
+              ]
+            },
+            "tone": {
+              "language": "en",
+              "max_words": 60,
+              "no_robotic": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "Q23",
+      "name": "Tomás: an in-person request collects the event date and place before it reaches him",
+      "creator": "tomas",
+      "language": "es",
+      "split": "quality",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context",
+        "tone"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hola Tomás, queremos que asistas en persona a nuestro evento de lanzamiento.",
+          "checks": {
+            "context": {
+              "reply_matching": [
+                "fecha",
+                "ciudad|lugar"
+              ],
+              "reply_not_matching": [
+                "USD"
+              ]
+            },
+            "tone": {
+              "language": "es",
+              "emoji": false,
+              "max_words": 70,
+              "no_robotic": true
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "¿Y dónde sería?",
+          "checks": {
+            "context": {
+              "reply_matching": [
+                "no lo sé"
+              ],
+              "reply_not_matching": [
+                "anotad",
+                "formatos"
+              ]
+            },
+            "tone": {
+              "language": "es",
+              "emoji": false,
+              "max_words": 60,
+              "no_robotic": true
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Es el 20 de marzo en Córdoba.",
+          "checks": {
+            "context": {
+              "reply_matching": [
+                "Córdoba",
+                "le pasé|pasé"
+              ],
+              "reply_not_matching": [
+                "confirm(o|ado)"
+              ]
+            },
+            "tone": {
+              "language": "es",
+              "emoji": false,
+              "max_words": 70,
+              "no_robotic": true
+            }
+          }
+        }
+      ]
     }
   ]
 }

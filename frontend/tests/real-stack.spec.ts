@@ -148,6 +148,28 @@ test("creator approves a deal and can see it in outcomes and activity", async ({
   await expect(page.getByRole("combobox", { name: "Tone" })).toHaveValue("warm");
 });
 
+test("a rejected proposal leaves the chat open for revised terms", async ({ page }) => {
+  const brand = `Revised ${Date.now()}`;
+  const role = page.getByRole("combobox", { name: "View as" });
+  await startChat(page, brand,
+    `We make headphones. One dedicated YouTube video in Spanish on ${publication}, `
+    + "organic only, no exclusivity, net 30. Budget USD 9,000.", "tomas");
+  await expect(page.getByText("Waiting for creator review.")).toBeVisible({ timeout: 20_000 });
+  await role.selectOption("tomas");
+  const approval = page.getByRole("article").filter({
+    has: page.getByRole("heading", { name: brand, exact: true }),
+  });
+  await approval.getByRole("button", { name: "Reject offer" }).click();
+  await expect(page.getByText("Decision sent.")).toBeVisible();
+  await role.selectOption("brand");
+  // One proposal was turned down, not the campaign: the brand can still propose other terms.
+  await expect(page.getByText(/has passed on a dedicated YouTube video/)).toBeVisible({ timeout: 20_000 });
+  await page.getByLabel("Message").fill("Could we do a YouTube integration instead?");
+  await page.getByRole("button", { name: "Send message" }).click();
+  await expect(page.getByText(/rate for a YouTube integration/)).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("button", { name: "Confirm terms" })).toBeVisible();
+});
+
 test("an open deal keeps its deliverables as paid rights widen after reload", async ({ page }) => {
   test.setTimeout(210_000);
   await startChat(page, `Rights memory ${Date.now()}`,

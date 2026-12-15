@@ -166,14 +166,14 @@ def test_scorecard_scores_each_dimension_and_lists_findings():
     assert [finding["path"] for finding in summary["findings"]] == ["b"]
 
 
-def test_quality_fixture_has_twenty_cases_and_every_dimension():
+def test_quality_fixture_has_twenty_three_cases_and_every_dimension():
     import json
     from pathlib import Path
 
     from evals.challenge import DIMENSIONS, FIXTURES
 
     fixture = json.loads(Path(FIXTURES["quality"]).read_text())
-    assert len(fixture["cases"]) == 20
+    assert len(fixture["cases"]) == 23
     used = {
         name for case in fixture["cases"] for step in case["steps"] for name in step.get("checks", {})
     }
