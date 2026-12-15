@@ -1006,6 +1006,69 @@ class Voice:
             "para confirmar. Con otro presupuesto o alcance lo vuelvo a ver.",
         )
 
+    def attendance_details(self, missing, *, again=False, package=None) -> str:
+        """An in-person request: ask only for the event details still missing.
+
+        Attendance is not one of the creator's priced formats, so it is an inquiry the creator
+        answers herself; nothing about availability or a fee is said for her."""
+        date_missing, place_missing = "date" in missing, "place" in missing
+        need = self.pick(
+            "the event date and the city or venue"
+            if date_missing and place_missing
+            else ("the event date" if date_missing else "the city or venue"),
+            "la fecha del evento y la ciudad o el lugar"
+            if date_missing and place_missing
+            else ("la fecha del evento" if date_missing else "la ciudad o el lugar"),
+        )
+        if again:
+            lead = self.pick(
+                f"To pass this to {self.name}, I still need {need}.",
+                f"Para pasárselo a {self.name}, todavía me falta {need}.",
+            )
+        elif date_missing and place_missing:
+            lead = self.pick(
+                f"{self.name} decides in-person appearances directly, so I can't "
+                "confirm availability or a fee here. What's the event date, and the city or venue? "
+                f"With those I'll pass the request to {self.name}.",
+                f"Las presencias en eventos las decide {self.name} directamente, así que no puedo "
+                "confirmar disponibilidad ni honorarios. ¿Cuál es la fecha del evento y la ciudad o "
+                f"el lugar? Con eso le paso el pedido a {self.name}.",
+            )
+        else:
+            lead = self.pick(
+                f"Thanks. Could you share {need}? Then I'll pass the request to {self.name}.",
+                f"Gracias. ¿Me pasan {need}? Así se lo paso a {self.name}.",
+            )
+        return lead + (self.content_separately(package) if package else "")
+
+    def attendance_passed(self, when, where, *, corrected=False, package=None) -> str:
+        """The in-person request, with its date and place, is now with the creator."""
+        what = self.pick(
+            f"the event in {where} {self.when(when)}", f"el evento en {where} {self.when(when)}"
+        )
+        lead = self.pick(
+            f"I've passed the updated details ({what}) to {self.name}."
+            if corrected
+            else f"I've passed your in-person request ({what}) to {self.name}.",
+            f"Le pasé a {self.name} los datos actualizados ({what})."
+            if corrected
+            else f"Le pasé a {self.name} su pedido de presencia ({what}).",
+        )
+        return (
+            lead
+            + self.pick(
+                f" Availability and any fee are {self.name}'s call, so I can't confirm either.",
+                f" La disponibilidad y los honorarios los define {self.name}, así que no puedo confirmar ninguno de los dos.",
+            )
+            + (self.content_separately(package) if package else "")
+        )
+
+    def content_separately(self, package) -> str:
+        return self.pick(
+            f" Meanwhile, I can quote {package} on its own whenever you'd like.",
+            f" Mientras tanto, puedo cotizar {package} por separado cuando quieran.",
+        )
+
     def confirm_unpriced_requirements(self, requests: list[tuple[str, str]], *, formats=None) -> str:
         """The one question about requests the creator does not offer. ``requests`` are (kind,
         the brand's words). The brand's words are never put in the sentence: they are written in
@@ -1017,8 +1080,8 @@ class Voice:
         if "in_person" in kinds:
             # The creator's formats are content; an appearance has no rate to quote.
             lead = self.pick(
-                f"{self.name} doesn't do in-person appearances, so there is no rate for that. ",
-                f"{self.name} no hace presencias en eventos, así que no hay tarifa para eso. ",
+                f"In-person appearances aren't among {self.name}'s formats, so I can't quote one. ",
+                f"Las presencias en eventos no están entre los formatos de {self.name}, así que no puedo cotizarlas. ",
             )
         if not names:
             items = self.pick("it", "eso")

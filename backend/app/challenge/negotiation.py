@@ -36,7 +36,7 @@ from .grammar.categories import (
 )
 from .grammar.clauses import hypothetical_spans, inside, negated, reported
 from .grammar.common import current_message_text, first_match
-from .grammar.dates import publication_date_supported, vague_timing
+from .grammar.dates import date_evidence, publication_date_supported, vague_timing
 from .grammar.deliverables import LINE_PATTERNS, detect_deliverables
 from .grammar.intent import (
     ACCEPTANCE,
@@ -66,12 +66,14 @@ from .grammar.numbers import spoken_amounts
 from .languages import SUPPORTED_LANGUAGES, content_languages
 from .reader import (
     ASK_CREATOR,
+    EVENT_CUE,
     EXCLUSIVE,
     NOT_A_NOTE,
     REQUIREMENT_PATTERNS,
     TERM_TOKENS,
     ModelReading,
     amount_in,
+    event_details,
     merge_fields,
     merge_reading,
     pending_requirements,
@@ -3868,8 +3870,8 @@ def read_and_price(
         )
         outcome["reply"] = outcome["reply"] or voice.acknowledgment()
     if escalated:
-        # The whole message goes to the creator: it is the request, in the brand's words.
-        noted = [current_message_text(source).strip()[:300]]
+        # The request goes to the creator: its own entry, or the brand's words as they are.
+        noted = [(outcome.pop("creator_note", None) or current_message_text(source).strip())[:300]]
     # Audit plan 3.6: a claimed approval gets one plain sentence on where approvals come from,
     # shorter after the first time, and the brand is not asked for room in its budget.
     if (
@@ -4386,6 +4388,125 @@ def ending_reply(turn: Turn):
     return None
 
 
+EVENT_FIELDS = {"date": "event_date", "place": "event_location"}
+
+
+def content_date(text: str, today, language: str):
+    """The one date in the sentences that do not name the event, if it is a publication date."""
+    sentences = [part for part in re.split(r"(?<=[.!?;])\s+|\n+", text) if part.strip()]
+    rest = " ".join(part for part in sentences if not first_match(EVENT_CUE, part))
+    found, _ = date_evidence(rest, today, day_first=language == "es") if rest else (None, False)
+    if found and publication_date_supported(found[0], today):
+        return found[0]
+    return None
+
+
+def attendance_note(item: PendingRequirement, *, corrected=False) -> str:
+    """The creator-visible entry for an in-person request: what, when and where."""
+    lead = "Updated in-person request" if corrected else "In-person request"
+    return (
+        f"{lead}: {item.evidence.text.strip()[:160]}. Event date {item.event_date}; "
+        f"location {item.event_location}."
+    )
+
+
+def attendance_reply(turn: Turn, settled: SettledRequirements):
+    """An in-person request: the event's date and place first, then one request to the creator.
+
+    Attendance is outside the creator's priced formats, so it is an inquiry. Only the missing
+    details are asked for; once both are in the brand's words the request goes to the creator
+    once, with them, and a later change of date or place goes once more as an update. The event
+    date is never the content's publication date, and a fee named for the event is not a budget.
+    Mixed with other extras, the usual one question about them is asked instead.
+    """
+    source, prior, voice = turn.source, turn.prior, turn.voice
+    candidates = list({item.id: item for item in [*settled.open, *settled.fresh]}.values())
+    attending = [item for item in candidates if item.kind == "in_person"]
+    if not attending or any(item.kind != "in_person" and not item.escalated for item in candidates):
+        return None
+    item = attending[0]
+    fresh = item in settled.fresh
+    asked = bool(set(prior.last_asked or ()) & set(EVENT_FIELDS.values()))
+    text = current_message_text(source)
+    cue = bool(first_match(EVENT_CUE, text))
+    deliverables = turn.reading.patch.get("deliverables")
+    when, where = event_details(
+        source,
+        turn.now.date(),
+        spanish=turn.language == "es",
+        whole=not deliverables,
+        model=turn.model_reading,
+        exclude=(voice.name,),
+    )
+    package = voice.package(turn.sheet.terms.deliverables) if turn.sheet.terms.deliverables else None
+    note = None
+    if item.escalated:
+        changed = {
+            field: value
+            for field, value in (("event_date", when), ("event_location", where))
+            if value and value != getattr(item, field)
+        }
+        if not changed:
+            return None
+        updated = item.model_copy(update=changed)
+        reply = voice.attendance_passed(updated.event_date, updated.event_location, corrected=True)
+        note, missing = attendance_note(updated, corrected=True), []
+    else:
+        # A turn about something else ("could he do a TikTok?") leaves the request open.
+        if not (fresh or cue or when or where or item in settled.insisting):
+            return None
+        updated = item.model_copy(
+            update={
+                "event_date": when or item.event_date,
+                "event_location": where or item.event_location,
+            }
+        )
+        missing = [key for key, field in EVENT_FIELDS.items() if not getattr(updated, field)]
+        if missing:
+            again = asked and not (when or where)
+            reply = voice.attendance_details(missing, again=again, package=package)
+        else:
+            updated = updated.model_copy(update={"escalated": True})
+            reply = voice.attendance_passed(updated.event_date, updated.event_location, package=package)
+            note = attendance_note(updated)
+    # A message about the event changes nothing commercial: a fee is the event's, not a budget,
+    # and its date is not the content's publication date.
+    base = turn.sheet
+    if not deliverables:
+        base = base.model_copy(
+            update={
+                "terms": base.terms.model_copy(update={"brand_amount": prior.terms.brand_amount}),
+                "brand": prior.brand,
+                "highest_brand_amount": prior.highest_brand_amount,
+                "budget_terms": prior.budget_terms,
+            }
+        )
+    publication = base.terms.publication_date
+    if when and str(publication or "") == when != str(prior.terms.publication_date or ""):
+        publication = prior.terms.publication_date
+    if when and deliverables and not publication:
+        # "One Short on Feb 13. The event is on March 15": the other sentence dates the content.
+        publication = content_date(text, turn.now.date(), turn.language) or publication
+    if publication != base.terms.publication_date:
+        issues = {key: value for key, value in base.field_issues.items() if key != "publication_date"}
+        base = base.model_copy(
+            update={
+                "terms": base.terms.model_copy(update={"publication_date": publication}),
+                "field_issues": issues,
+            }
+        )
+    kept = [updated if entry.id == item.id else entry for entry in candidates]
+    held = base.model_copy(
+        update={
+            "reply_language": turn.language,
+            "pending_requirements": kept,
+            "last_asked": [EVENT_FIELDS[key] for key in missing] or None,
+        }
+    )
+    outcome = result(held, "clarifying", reply, tier=1)
+    return outcome | ({"escalated": True, "creator_note": note} if note else {})
+
+
 def requirement_reply(turn: Turn):
     """A request the creator does not price (an event, a buyout): asked once, then passed on."""
     source, prior, sheet, voice, policy = turn.source, turn.prior, turn.sheet, turn.voice, turn.policy
@@ -4398,6 +4519,8 @@ def requirement_reply(turn: Turn):
     with_rights_note = turn.with_rights_note
     if requirements:
         settled = settle_requirements(source, prior, requirements, reading, voice, last_reply)
+        if (outcome := attendance_reply(turn, settled)) is not None:
+            return outcome
         menu = None if sheet.terms.deliverables else list(policy["rates"])
         if menu and menu_listed(menu, voice, last_reply):
             # The formats were the last reply: the brand has them on screen.

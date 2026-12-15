@@ -105,6 +105,10 @@ class PendingRequirement(BaseModel):
     id: str = ""
     # The brand insisted and the request was passed to the creator: it is not passed again.
     escalated: bool = False
+    # An in-person request: the event's own date (ISO) and city or venue, from the brand's words.
+    # Kept apart from the content's publication date. Sheets saved before these read as None.
+    event_date: str | None = None
+    event_location: str | None = None
 
     @model_validator(mode="after")
     def stable_id(self):
