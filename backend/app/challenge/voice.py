@@ -1246,7 +1246,13 @@ class Voice:
     def price_feedback(
         self, kind: str, amount: str, *, amendment: bool, budget=None, reviewable=False
     ) -> str:
-        if kind != "unaffordable" and budget is not None and not amendment:
+        # An older figure at or above the current total says nothing about this gap.
+        if (
+            kind != "unaffordable"
+            and budget is not None
+            and not amendment
+            and Decimal(budget) < Decimal(amount)
+        ):
             # The brand already gave its number: never ask for it again. Say where it stands
             # and the one way forward the rules allow.
             gap = self.pick(
@@ -1429,19 +1435,19 @@ class Voice:
     def clearance_status(self, kinds):
         """The brand asks for news while its own sign-off is outstanding."""
         labels = {
-            "legal": ("legal", "legales"),
-            "finance": ("finance", "finanzas"),
-            "client": ("client", "del cliente"),
-            "management": ("management", "de gerencia"),
-            "compliance": ("compliance", "de cumplimiento"),
-            "external": ("internal", "interna"),
+            "legal": ("legal", "su área legal"),
+            "finance": ("finance", "su área de finanzas"),
+            "client": ("client", "su cliente"),
+            "management": ("management", "su gerencia"),
+            "compliance": ("compliance", "su área de cumplimiento"),
+            "external": ("internal", "su equipo"),
         }
         en = " and ".join(labels.get(kind, (kind, kind))[0] for kind in kinds)
         es = " y ".join(labels.get(kind, (kind, kind))[1] for kind in kinds)
         return self.pick(
             f"Nothing changes on our side: the offer stays open until your {en} sign-off. "
             "Once it's cleared, tell me here and we can close it.",
-            f"De nuestro lado no cambia nada: la oferta sigue abierta hasta su aprobación {es}. "
+            f"De nuestro lado no cambia nada: la oferta sigue abierta hasta que la apruebe {es}. "
             "Cuando la tengan, avísenme por acá y la cerramos.",
         )
 

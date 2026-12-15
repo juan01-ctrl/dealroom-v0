@@ -365,7 +365,7 @@ def test_bare_assent_closes_a_final_offer_under_the_floor_the_creator_approved(a
     assert "more time" not in state["messages"][-1]["text"]
 
 
-def rejected_final_offer(client, worker):
+def rejected_final_offer(client, worker, terms="organic only, no exclusivity, net 30. "):
     """Lucía rejects a final USD 800 offer under her floor: the proposal, not the brand."""
     from datetime import UTC, datetime, timedelta
 
@@ -377,7 +377,7 @@ def rejected_final_offer(client, worker):
         client,
         worker,
         source=f"Fitness apparel brand. One Instagram Reel in Spanish on {day}, "
-        "organic only, no exclusivity, net 30. Our final budget is USD 800.",
+        f"{terms}Our final budget is USD 800.",
     )
     client.post(
         f"/conversations/{chat}/messages",
@@ -433,6 +433,18 @@ def test_a_rejected_proposal_cannot_be_accepted(approval_chat, assent):
     assert quote.get("total") != "800.00"
     reply = state["messages"][-1]["text"]
     assert "more time" not in reply and reply.strip()
+
+
+@pytest.mark.parametrize("assent", ["Deal", "OK deal at 800 then"])
+def test_a_rejected_proposal_with_default_terms_cannot_be_accepted(approval_chat, assent):
+    # The brand never named payment, usage or exclusivity: the proposal was quoted with the
+    # creator's defaults, and the same package at the same figure is still the rejected one.
+    client, _, worker, _ = approval_chat
+    chat = rejected_final_offer(client, worker, terms="")
+    state = brand_says(client, worker, chat, assent)
+    assert state["agreement"] is None
+    assert "passed on" in state["messages"][-1]["text"]
+    assert client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json() == []
 
 
 def test_a_rejected_guided_price_stays_private_and_is_not_referred_again(approval_chat):

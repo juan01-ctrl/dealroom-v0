@@ -1791,7 +1791,10 @@ def is_filtered(source: str, previous: DealSheet, reading: TurnReading, intent) 
     """
     if previous.quote:
         return False
-    awaiting = bool(previous.last_asked or previous.pending_question or previous.pending_requirements)
+    # A short follow-up, not any message: a long pitch the model calls spam is still filtered.
+    awaiting = len(current_message_text(source).split()) <= 12 and bool(
+        previous.last_asked or previous.pending_question or previous.pending_requirements
+    )
     model_spam = (
         intent in {"spam", "nonsense"}
         and not awaiting
@@ -3507,7 +3510,10 @@ def retired_proposal_turn(source: str, prior: DealSheet, outcome: dict, policy: 
     if not rejected or prior.quote:
         return None
     terms = outcome["sheet"].get("terms") or {}
-    if package(terms) != package(rejected.get("terms")):
+    # The proposal was quoted with the creator's defaults for what the brand left unsaid
+    # (payment, usage, exclusivity): compare the package as it would be offered.
+    offered, _ = terms_for_offer(Terms.model_validate(terms), policy)
+    if package(offered.model_dump(mode="json")) != package(rejected.get("terms")):
         return None
     amount = terms.get("brand_amount")
     if amount is not None and Decimal(amount) > Decimal(rejected["amount"]):
@@ -4422,6 +4428,12 @@ def ending_reply(turn: Turn):
 
 
 EVENT_FIELDS = {"date": "event_date", "place": "event_location"}
+# What a short "when?" can be about besides the event: the deal's own steps and content.
+DEAL_TOPIC = (
+    r"\b(?:quote|price|rate|offer|invoice|contract|payment|video|reel|short|stories|integration"
+    r"|post|publish\w*|live|cotizaci[oó]n|precio|tarifa|oferta|factura|contrato|pago|publica\w*"
+    r"|integraci[oó]n|historias)\b"
+)
 EVENT_LOGISTICS_QUESTION = (
     r"\b(?:where|when|what date|which (?:city|venue|day)|d[oó]nde|cu[aá]ndo|qu[eé] (?:fecha|d[ií]a|ciudad|lugar))\b"
     r"[^?]*\?"
@@ -4478,6 +4490,10 @@ def attendance_reply(turn: Turn, settled: SettledRequirements):
     package = voice.package(turn.sheet.terms.deliverables) if turn.sheet.terms.deliverables else None
     note, asks_back = None, False
     if item.escalated:
+        # Once passed on, only a message about the event can change it: a date or a name in
+        # "can the video go live on March 25?" or "send the invoice to Acme" is not the event's.
+        if not cue:
+            return None
         changed = {
             field: value
             for field, value in (("event_date", when), ("event_location", where))
@@ -4491,7 +4507,11 @@ def attendance_reply(turn: Turn, settled: SettledRequirements):
     else:
         # A turn about something else ("could he do a TikTok?") leaves the request open.
         # "¿Y dónde sería?": the brand asks the agent for the event's own logistics.
-        asks_back = bool(first_match(EVENT_LOGISTICS_QUESTION, text)) and not (when or where)
+        asks_back = (
+            bool(first_match(EVENT_LOGISTICS_QUESTION, text))
+            and (cue or (len(text.split()) <= 5 and not first_match(DEAL_TOPIC, text)))
+            and not (when or where)
+        )
         if not (fresh or cue or when or where or asks_back or item in settled.insisting):
             return None
         updated = item.model_copy(

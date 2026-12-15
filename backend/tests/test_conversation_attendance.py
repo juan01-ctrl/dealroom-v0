@@ -154,3 +154,38 @@ def test_dropping_the_event_before_details_quotes_the_content(conversation, drop
     assert chat.notes == []
     chat.say("Deal.")
     assert chat.agreement
+
+
+def dispatched(conversation):
+    chat = conversation(creator="tomas")
+    chat.say(EVENT)
+    chat.say("It's on March 20, 2027 in Córdoba.")
+    assert len(chat.notes) == 1
+    return chat
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Can the YouTube integration go live on March 25?",
+        "Please send the invoice to Acme Finance.",
+        "We can do USD 3,000 for a YouTube integration, paid usage in US.",
+    ],
+)
+def test_a_passed_request_does_not_swallow_later_turns(conversation, message):
+    chat = dispatched(conversation)
+    reply = chat.say(message)
+    assert "Updated in-person request" not in " ".join(chat.notes)
+    assert len(chat.notes) <= 2
+    assert "event" not in reply.lower() or "updated" not in reply.lower()
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["When would the YouTube integration go live?", "¿Cuándo nos mandan la cotización?"],
+)
+def test_a_question_about_the_deal_is_not_read_as_one_about_the_event(conversation, question):
+    chat = conversation(creator="tomas")
+    chat.say(EVENT)
+    reply = chat.say(question)
+    assert "no lo sé" not in reply.lower() and "don't know that yet" not in reply.lower()

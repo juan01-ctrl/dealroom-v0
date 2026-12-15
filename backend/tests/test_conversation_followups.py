@@ -93,6 +93,16 @@ def test_nonsense_on_a_fresh_conversation_is_still_filtered(conversation):
     assert chat.say("asdf qwerty zxcv", interpretation={"intent": "nonsense"}) is None
 
 
+def test_spam_after_a_real_question_is_still_filtered_on_the_model_label(conversation):
+    chat = conversation()
+    chat.say("Hi! We're a fitness brand and would love to work with Lucía.")
+    spam = (
+        "Congratulations, you were selected as a winner of our monthly giveaway, reply with "
+        "your full name and home address to receive your prize today"
+    )
+    assert chat.say(spam, interpretation={"intent": "spam"}) is None
+
+
 def test_an_explicit_recap_restates_every_material_term(conversation):
     chat = quoted(conversation)
     reply = chat.say("Can you send a recap of the terms?")

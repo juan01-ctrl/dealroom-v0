@@ -212,7 +212,7 @@ def guidance_prices(instruction: str) -> list[str]:
     """The distinct USD figures in the creator's note, in order, as stored amounts."""
     found = []
     for match in _GUIDANCE_PRICE.finditer(instruction):
-        if re.search(r"(?:net|neto|a)\s*$", instruction[: match.start()], re.IGNORECASE):
+        if re.search(r"\b(?:net|neto|a)\s*$", instruction[: match.start()], re.IGNORECASE):
             continue
         amount = f"{Decimal(re.sub(r'[,.]', '', match['amount'])):.2f}"
         if amount not in found:
