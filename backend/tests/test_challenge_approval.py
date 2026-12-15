@@ -363,3 +363,136 @@ def test_bare_assent_closes_a_final_offer_under_the_floor_the_creator_approved(a
     assert state["agreement"] is not None, state["messages"][-1]["text"]
     assert state["agreement"]["amount"] == "800.00"
     assert "more time" not in state["messages"][-1]["text"]
+
+
+def rejected_final_offer(client, worker):
+    """Lucía rejects a final USD 800 offer under her floor: the proposal, not the brand."""
+    from datetime import UTC, datetime, timedelta
+
+    from test_challenge_close import INTERPRET, open_offer
+    from test_challenge_close import headers as brand_headers
+
+    day = (datetime.now(UTC).date() + timedelta(days=60)).isoformat()
+    chat = open_offer(
+        client,
+        worker,
+        source=f"Fitness apparel brand. One Instagram Reel in Spanish on {day}, "
+        "organic only, no exclusivity, net 30. Our final budget is USD 800.",
+    )
+    client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "USD 800 is our final budget."},
+        headers=brand_headers(str(uuid4())),
+    )
+    run(worker, INTERPRET)
+    [pending] = client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json()
+    assert decide(client, pending, "reject", actor="lucia", owner="lucia").status_code == 202
+    run(worker)
+    return chat
+
+
+def brand_says(client, worker, chat, text):
+    from test_challenge_close import INTERPRET, snapshot
+    from test_challenge_close import headers as brand_headers
+
+    sent = client.post(
+        f"/conversations/{chat}/messages", json={"message": text}, headers=brand_headers(str(uuid4()))
+    )
+    assert sent.status_code == 202, sent.text
+    run(worker, INTERPRET)
+    return snapshot(client, chat)
+
+
+def test_rejecting_a_proposal_keeps_the_conversation_open_for_revised_terms(approval_chat):
+    from test_challenge_close import snapshot
+
+    client, _, worker, _ = approval_chat
+    chat = rejected_final_offer(client, worker)
+    rejected = snapshot(client, chat)
+    told = rejected["messages"][-1]["text"]
+    assert "800" in told
+    assert "future campaigns" not in told
+    assert not rejected["confirmable"]
+    assert rejected["agreement"] is None
+    revised = brand_says(client, worker, chat, "Understood. We can do USD 1,000 for the Reel.")
+    reply = revised["messages"][-1]["text"]
+    assert "more time" not in reply
+    assert revised["deal"]["status"] in {"quoted", "awaiting_review"}
+    assert revised["deal"]["status"] != "declined"
+
+
+@pytest.mark.parametrize("assent", ["Deal", "OK, deal at 800 then"])
+def test_a_rejected_proposal_cannot_be_accepted(approval_chat, assent):
+    client, _, worker, _ = approval_chat
+    chat = rejected_final_offer(client, worker)
+    state = brand_says(client, worker, chat, assent)
+    assert state["agreement"] is None
+    assert not state["confirmable"]
+    assert client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json() == []
+    quote = (state["deal"] or {}).get("quote") or {}
+    assert quote.get("total") != "800.00"
+    reply = state["messages"][-1]["text"]
+    assert "more time" not in reply and reply.strip()
+
+
+def test_a_rejected_guided_price_stays_private_and_is_not_referred_again(approval_chat):
+    client, source, worker, _ = approval_chat
+    chat = create_case(client, source)
+    run(worker)
+    approval = current_approval(client)
+    assert decide(client, approval, "instruct", instruction="Offer USD 8500").status_code == 202
+    run(worker)
+    assert decide(client, current_approval(client), "reject").status_code == 202
+    run(worker)
+    told = client.get(f"/conversations/{chat}").json()
+    assert "rejected_offer" not in told["deal"]
+    assert "8,500" not in told["messages"][-1]["text"]
+    assert "dedicated YouTube video" in told["messages"][-1]["text"]
+
+    def brand(text):
+        sent = client.post(
+            f"/conversations/{chat}/messages",
+            json={"message": text},
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        assert sent.status_code == 202, sent.text
+        run(worker, {"language": "en", "missing": []})
+        return client.get(f"/conversations/{chat}").json()
+
+    again = brand("Deal at USD 8,000 then?")
+    assert again["agreement"] is None and not again["confirmable"]
+    assert client.get("/creators/tomas/approvals", headers={"X-Dealroom-Actor": "tomas"}).json() == []
+    assert all("8,500" not in message["text"] for message in again["messages"])
+    raised = brand("We can stretch to USD 9,000 for the dedicated video.")
+    assert raised["agreement"] is None
+    assert raised["deal"]["status"] in {"awaiting_review", "quoted"}
+    assert all("8,500" not in message["text"] for message in raised["messages"])
+
+
+def test_a_rejection_in_spanish_keeps_the_door_open(approval_chat):
+    from datetime import UTC, datetime, timedelta
+
+    from test_challenge_close import headers as brand_headers
+    from test_challenge_close import open_offer, snapshot
+
+    client, _, worker, _ = approval_chat
+    day = (datetime.now(UTC).date() + timedelta(days=60)).isoformat()
+    chat = open_offer(
+        client,
+        worker,
+        source=f"Somos una marca de ropa deportiva. Un Reel de Instagram en español el {day}, "
+        "uso orgánico, sin exclusividad, pago neto 30. Nuestro presupuesto final es USD 800.",
+    )
+    client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "USD 800 es nuestro presupuesto final."},
+        headers=brand_headers(str(uuid4())),
+    )
+    run(worker, {"language": "es", "missing": []})
+    [pending] = client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json()
+    assert decide(client, pending, "reject", actor="lucia", owner="lucia").status_code == 202
+    run(worker)
+    state = snapshot(client, chat)
+    told = state["messages"][-1]["text"]
+    assert "prefirió no avanzar" in told and "800" in told
+    assert state["deal"]["status"] == "clarifying" and not state["confirmable"]

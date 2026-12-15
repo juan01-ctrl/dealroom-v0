@@ -74,6 +74,7 @@ OPTIONAL_KEYS = (
     "agreed_amount",
     "cancel_requested",
     "reschedule_after",
+    "rejected_offer",
 )
 
 
@@ -247,6 +248,10 @@ class DealSheet(BaseModel):
     # In an amendment: the brand asked to cancel the agreement itself, which only the creator can do.
     cancel_requested: bool | None = None
     reschedule_after: date | None = None
+    # The proposal the creator rejected (package and amount). That proposal is retired, not the
+    # conversation: it cannot be accepted or sent to the creator again, but a different price or
+    # scope is negotiated as usual.
+    rejected_offer: dict[str, Any] | None = None
 
     @model_validator(mode="before")
     @classmethod

@@ -21,6 +21,7 @@ from .negotiation import (
     discounted_quote,
     money,
     policy_result,
+    public_amount,
     render_scoped_offer,
     review_reply,
     scoped_guidance,
@@ -435,7 +436,15 @@ class ApprovalStore:
             else:
                 # Short lead times, rights or the price can be why: never name a reason the
                 # creator did not give ("we can't offer this format" misled brands).
-                reply = Voice(creator["profile"] | {"id": creator["id"]}, language).creator_passed()
+                told = Voice(creator["profile"] | {"id": creator["id"]}, language)
+                reply = (
+                    told.creator_rejected_proposal(
+                        candidate.terms.deliverables,
+                        public_amount(candidate.terms.model_dump(mode="json"), candidate.amount),
+                    )
+                    if isinstance(candidate, ScopedOffer)
+                    else told.creator_passed()
+                )
             if isinstance(candidate, ScopedOffer):
                 sheet = state["negotiation"]["sheet"]
                 if publishing:
@@ -472,8 +481,26 @@ class ApprovalStore:
                         "valid_until": record["expires_at"].isoformat(),
                     }
                 else:
-                    sheet = sheet | {"status": "declined", "tier": 0}
-                    sheet.pop("pending_conditions", None)
+                    # The creator rejected this proposal, not the brand: it is retired and
+                    # cannot be accepted, and the brand may come back with other terms. Any
+                    # condition the brand still holds stays on the sheet.
+                    current = await self.chats.previous_deal(connection, action["conversation_id"])
+                    conditions = (current or sheet).get("pending_conditions")
+                    sheet = {
+                        key: value
+                        for key, value in sheet.items()
+                        if key not in {"pending_conditions", "pending_question", "review_reasons"}
+                    } | {
+                        "status": "clarifying",
+                        "quote": None,
+                        "valid_until": None,
+                        "rejected_offer": {
+                            "terms": candidate.terms.model_dump(mode="json"),
+                            "amount": candidate.amount,
+                        },
+                    }
+                    if conditions:
+                        sheet["pending_conditions"] = conditions
                 await self.chats.write_sheet(
                     connection, action, sheet, policy_fingerprint=creator_fingerprint(creator)
                 )

@@ -971,6 +971,41 @@ class Voice:
             f"Gracias por la espera. {self.name} decidió no avanzar con esta propuesta, pero nos encantaría saber de ustedes para próximas campañas.",
         )
 
+    def creator_rejected_proposal(self, deliverables, amount=None) -> str:
+        """The creator turned down one proposal. Say which, without a reason she did not give,
+        and leave the door open to different terms. ``amount`` only when the brand named it."""
+        package = self.package(deliverables)
+        if amount is not None:
+            price = self.usd(amount)
+            return self.pick(
+                f"{self.name} has passed on {package} at {price}. If you can revisit the budget "
+                "or the scope, I'm happy to take another look.",
+                f"{self.name} prefirió no avanzar con {package} por {price}. Si pueden revisar el "
+                "presupuesto o el alcance, lo vemos de nuevo con gusto.",
+            )
+        return self.pick(
+            f"{self.name} has decided not to go ahead with this proposal for {package}. If you can "
+            "revisit the budget or the scope, I'm happy to take another look.",
+            f"{self.name} decidió no avanzar con esta propuesta de {package}. Si pueden revisar el "
+            "presupuesto o el alcance, lo vemos de nuevo con gusto.",
+        )
+
+    def rejected_proposal_stands(self, deliverables, amount=None) -> str:
+        """The brand came back to the proposal the creator already turned down."""
+        package = self.package(deliverables)
+        what = self.pick(
+            f"{package} at {self.usd(amount)}" if amount is not None else f"this proposal for {package}",
+            f"{package} por {self.usd(amount)}"
+            if amount is not None
+            else f"esta propuesta de {package}",
+        )
+        return self.pick(
+            f"{self.name} already passed on {what}, so there is no offer to confirm right now. "
+            "A different budget or scope is something I can take another look at.",
+            f"{self.name} ya prefirió no avanzar con {what}, así que por ahora no hay una oferta "
+            "para confirmar. Con otro presupuesto o alcance lo vuelvo a ver.",
+        )
+
     def confirm_unpriced_requirements(self, requests: list[tuple[str, str]], *, formats=None) -> str:
         """The one question about requests the creator does not offer. ``requests`` are (kind,
         the brand's words). The brand's words are never put in the sentence: they are written in

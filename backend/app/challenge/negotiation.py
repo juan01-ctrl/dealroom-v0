@@ -347,6 +347,8 @@ def brand_sheet(sheet: dict | None) -> dict | None:
     view.pop("quoted", None)
     # The codes name the creator's rules ("below_floor"); the reply says it in words.
     view.pop("review_reasons", None)
+    # The rejected proposal may hold a price the creator chose and the brand never saw.
+    view.pop("rejected_offer", None)
     for key in ("quote", "scope_alternative"):
         if view.get(key):
             view[key] = brand_quote(view[key])
@@ -3470,6 +3472,42 @@ def clarify_equal_prices(source, prior, outcome, policy):
     return preserved | {"preserve_offer": True, "fixed_reply": True}
 
 
+def public_amount(terms: dict, amount: str) -> str | None:
+    """``amount`` when it is the brand's own figure for ``terms``, else None: a price the
+    creator chose under review is not the brand's to see until it is offered."""
+    brand = (terms or {}).get("brand_amount")
+    return amount if brand is not None and Decimal(brand) == Decimal(amount) else None
+
+
+def retired_proposal_turn(source: str, prior: DealSheet, outcome: dict, policy: dict) -> dict | None:
+    """A turn that only takes up the proposal the creator rejected.
+
+    Until something else is offered, a yes or the same package at the same or a lower figure
+    cannot be accepted, quoted from an older price, or sent back to the creator: the brand is
+    told it was declined and that other terms are welcome. Anything else is negotiated as usual.
+    """
+    rejected = prior.rejected_offer
+    if not rejected or prior.quote:
+        return None
+    terms = outcome["sheet"].get("terms") or {}
+    if package(terms) != package(rejected.get("terms")):
+        return None
+    amount = terms.get("brand_amount")
+    if amount is not None and Decimal(amount) > Decimal(rejected["amount"]):
+        return None
+    assent = outcome.get("accept") or is_short_assent(source) or first_match(CLOSING_WORDS, source)
+    if not (assent or outcome.get("candidate")):
+        return None
+    voice = Voice(policy, prior.reply_language or "en")
+    reply = voice.rejected_proposal_stands(
+        rejected["terms"]["deliverables"], public_amount(rejected["terms"], rejected["amount"])
+    )
+    return result(prior, prior.status, reply, tier=prior.tier or 0) | {
+        "preserve_offer": True,
+        "fixed_reply": True,
+    }
+
+
 def negotiate(*args, **kwargs):
     """Apply brand restrictions even on early returns and preserved offers."""
     prior = DealSheet.model_validate(kwargs.get("previous") or {})
@@ -3483,6 +3521,8 @@ def negotiate(*args, **kwargs):
     )
     outcome = negotiate_message(*args, **kwargs)
     outcome = clarify_equal_prices(source, prior, outcome, args[2])
+    if retired := retired_proposal_turn(source, prior, outcome, args[2]):
+        return retired
     sheet = outcome["sheet"]
     sheet.pop("pending_conditions", None)
     if sheet.get("status") in {"withdrawn", "declined"}:
