@@ -18,6 +18,7 @@ from .models import (
 from .notify import JOBS
 from .store import ChatStore
 from .tools import model_answerer
+from .turn_budget import count_provider_request
 from .turn_log import runtime_info
 from .workflow import INFERENCE_TIMEOUT_SECONDS, build_graph, process_one
 
@@ -170,7 +171,10 @@ async def main():
     store = ChatStore(url, pool_size=concurrency + 2, listen=True)
     async with (
         checkpoints,
-        httpx.AsyncClient(timeout=INFERENCE_TIMEOUT_SECONDS) as client,
+        httpx.AsyncClient(
+            timeout=INFERENCE_TIMEOUT_SECONDS,
+            event_hooks={"request": [count_provider_request]},
+        ) as client,
     ):
         saver = AsyncPostgresSaver(checkpoints)
         api_key = os.getenv("ANTHROPIC_API_KEY")
@@ -190,6 +194,12 @@ async def main():
             drafter=drafter,
             prompt_hash=prompt_fingerprint(),
         )
+        runtime["production"] = os.getenv("DEALROOM_ENV") == "production"
+        if runtime["production"]:
+            mode = os.getenv("DEALROOM_PUBLICATION_MODE", "review_only")
+            if mode not in {"review_only", "autonomous"}:
+                raise ValueError("Unsupported Dealroom publication mode")
+            runtime["publication_mode"] = mode
         logger.info("Worker running %s turn(s) at once", concurrency)
         try:
             await asyncio.gather(

@@ -94,6 +94,22 @@ def turn_record(action, state, *, result, processing_ms, runtime=None, error=Non
         "model_calls": trace.get("model_calls") or [],
         "approval_id": state.get("approval_id"),
     }
+    if runtime and runtime.get("production"):
+        return {
+            "result": result,
+            "attempt": record["attempt"],
+            "queue_ms": record["queue_ms"],
+            "processing_ms": record["processing_ms"],
+            "runtime": runtime,
+            "decision": {"status": record["decision"]["status"]} if record["decision"] else None,
+            "model_calls": [
+                {key: call[key] for key in ("step", "ms", "ok") if key in call}
+                for call in record["model_calls"]
+            ],
+            "error": {key: error[key] for key in ("type", "status", "terminal") if key in error}
+            if error
+            else None,
+        }
     if error is not None:
         record["error"] = error
     return record

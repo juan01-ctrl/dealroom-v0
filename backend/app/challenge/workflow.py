@@ -28,6 +28,7 @@ from .guard import check_turn, guard_mode, same_reply
 from .negotiation import ScopedOffer, negotiate, scoped_guidance
 from .reader import validate_read, wants_model_read
 from .sender import greet_sender
+from .turn_budget import TurnBudget, active_budget
 from .turn_log import (
     FAILED,
     HELD,
@@ -1002,22 +1003,24 @@ async def run_graph(graph, payload, config, announce=None, **options):
     The result matches ``ainvoke``'s: the last values, with ``__interrupt__`` when the turn
     paused for the creator.
     """
-    latest, interrupts, phase = None, [], None
-    async for mode, chunk in graph.astream(
-        payload, config, stream_mode=["tasks", "updates", "values"], **options
-    ):
-        if mode == "tasks" and "input" in chunk:
-            step = PHASES.get(chunk["name"])
-            if announce is not None and step is not None and step != phase:
-                phase = step
-                await announce(step)
-        elif mode == "updates" and isinstance(chunk, dict) and "__interrupt__" in chunk:
-            interrupts.extend(chunk["__interrupt__"])
-        elif mode == "values":
-            latest = chunk
-    if interrupts:
-        return {**(latest or {}), "__interrupt__": interrupts}
-    return latest
+    budget = active_budget.get()
+    async with asyncio.timeout(budget.remaining() if budget else None):
+        latest, interrupts, phase = None, [], None
+        async for mode, chunk in graph.astream(
+            payload, config, stream_mode=["tasks", "updates", "values"], **options
+        ):
+            if mode == "tasks" and "input" in chunk:
+                step = PHASES.get(chunk["name"])
+                if announce is not None and step is not None and step != phase:
+                    phase = step
+                    await announce(step)
+            elif mode == "updates" and isinstance(chunk, dict) and "__interrupt__" in chunk:
+                interrupts.extend(chunk["__interrupt__"])
+            elif mode == "values":
+                latest = chunk
+        if interrupts:
+            return {**(latest or {}), "__interrupt__": interrupts}
+        return latest
 
 
 async def process_one(store, graph, runtime=None):
@@ -1038,7 +1041,13 @@ async def process_one(store, graph, runtime=None):
             await record_phase(action, phase)
 
     state = result = failure = None
+    production = bool(runtime and runtime.get("production"))
+    budget_token = active_budget.set(TurnBudget() if production else None)
     try:
+        if production and runtime.get("publication_mode") != "autonomous":
+            await give_up(store, action, terminal=True)
+            result, failure = HELD, {"type": "PublicationPaused", "terminal": True}
+            return True
         if action.get("attempts", 1) > 3:
             await give_up(store, action, terminal=True)
             result, failure = FAILED, {"type": "AttemptsExhausted", "terminal": True}
@@ -1137,7 +1146,10 @@ async def process_one(store, graph, runtime=None):
         }
     except Exception as error:
         # Code errors (TypeError, AttributeError…) do not fix themselves on retry.
-        logger.exception("Chat turn %s failed unexpectedly", action["id"])
+        if production:
+            logger.error("Chat turn %s failed unexpectedly (%s)", action["id"], type(error).__name__)
+        else:
+            logger.exception("Chat turn %s failed unexpectedly", action["id"])
         await give_up(store, action, terminal=True)
         result = FAILED
         failure = {
@@ -1148,6 +1160,7 @@ async def process_one(store, graph, runtime=None):
             "message": str(error)[:300],
         }
     finally:
+        active_budget.reset(budget_token)
         processing_ms = (perf_counter() - started) * 1000
         logger.info(
             "Chat turn %s attempt=%s queue_ms=%s processing_ms=%.1f",

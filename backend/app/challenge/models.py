@@ -438,7 +438,7 @@ def model_drafter(
         )
         faithful = Faithful.model_validate_json(verdict)
         if not faithful.faithful:
-            logger.info("Draft not faithful: %s", faithful.problem[:200])
+            logger.info("Draft rejected by the verifier")
         logger.info("Draft provider=claude elapsed_ms=%.1f", (perf_counter() - started) * 1000)
         return Written(reply, faithful.faithful, faithful.problem[:300])
 
