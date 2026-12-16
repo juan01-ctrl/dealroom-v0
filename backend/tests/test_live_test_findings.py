@@ -84,3 +84,22 @@ def test_asking_for_a_better_price_without_a_number_keeps_the_smaller_package_pr
     assert "USD 1,650" in again, again
     assert "USD 1,135" not in again, again
     assert chat.snapshot["deal"]["scope_alternative"]["total"] == "1200.00"
+
+
+def test_turning_down_the_price_keeps_the_smaller_package_in_view(conversation):
+    # "That's too high for us" is a polite no, so it gets a gracious close; but the price is the
+    # reason, and the smaller package already offered fits the brand's budget. Dropping it
+    # left the brand with nothing to answer (live test, turn 3).
+    for message in ("That's too high for us.", "That's too expensive for us, we'll pass."):
+        chat = conversation(creator="lucia")
+        chat.say(BRIEF)
+        reply = chat.say(message)
+        assert "USD 1,200" in reply, reply
+        assert "USD 1,650" not in reply, reply
+
+
+def test_a_no_that_is_not_about_price_does_not_push_the_smaller_package(conversation):
+    chat = conversation(creator="lucia")
+    chat.say(BRIEF)
+    reply = chat.say("Not interested, thanks.")
+    assert "USD 1,200" not in reply, reply

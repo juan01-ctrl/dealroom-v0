@@ -1237,7 +1237,14 @@ class Voice:
             "Thanks for letting me know. Maybe next time!", "Gracias por avisar. ¡Será la próxima!"
         )
 
-    def refused(self) -> str:
+    def refused(self, terms=None, smaller=None) -> str:
+        """A polite no. Turned down on price, the smaller package that fits the budget is the
+        one way forward still on the table, so it is named once instead of dropped."""
+        if terms is not None and smaller:
+            return self.pick(
+                f"Understood, thanks for letting me know. If it helps, the smaller option fits your budget: {self.option(terms, smaller)}.",
+                f"Entendido, gracias por avisar. Por si sirve, la opción más chica entra en su presupuesto: {self.option(terms, smaller)}.",
+            )
         return self.pick(
             f"Understood, thanks for letting me know. If anything changes on your side, {self.name}'s offer stays open here.",
             f"Entendido, gracias por avisar. Si algo cambia de su lado, la oferta de {self.name} sigue abierta por acá.",
