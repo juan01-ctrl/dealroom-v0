@@ -22,7 +22,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from .models import claude_reasoning, claude_schema
-from .voice import LABELS
+from .voice import LABELS, PRONOUNS
 
 logger = logging.getLogger(__name__)
 
@@ -116,9 +116,10 @@ def joined(items: list[str], language: str) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + last + items[-1]
 
 
-def render(fields: list[str], data: dict, first_name: str, language: str) -> str:
+def render(fields: list[str], data: dict, first_name: str, language: str, subject: str = "she") -> str:
     """The answer, written by code from the cited fields' values."""
     es = language == "es"
+    he = subject == "he"
     sentences = []
     followers = [
         (f"{data[f]:,}".replace(",", ".") + " seguidores en " if es else f"{data[f]:,} followers on ")
@@ -136,27 +137,45 @@ def render(fields: list[str], data: dict, first_name: str, language: str) -> str
         if field.startswith("terms."):
             sentences.append(value)
         elif field == "handle":
-            sentences.append(f"Su cuenta es {value}." if es else f"Her handle is {value}.")
+            sentences.append(
+                f"Su cuenta es {value}." if es else f"{'His' if he else 'Her'} handle is {value}."
+            )
         elif field == "niche":
-            sentences.append(f"Su contenido es de {value}." if es else f"Her content is {value}.")
+            sentences.append(
+                f"Su contenido es de {value}." if es else f"{'His' if he else 'Her'} content is {value}."
+            )
         elif field == "content_languages":
             names = [LANGUAGE_NAMES[language].get(code, code) for code in value]
             sentences.append(
                 f"Crea contenido en {joined(names, language)}."
                 if es
-                else f"She creates content in {joined(names, language)}."
+                else f"{'He' if he else 'She'} creates content in {joined(names, language)}."
             )
         elif field == "formats":
             sentences.append(
-                f"Ofrece {joined(value, language)}." if es else f"She offers {joined(value, language)}."
+                f"Ofrece {joined(value, language)}."
+                if es
+                else f"{'He' if he else 'She'} offers {joined(value, language)}."
             )
     return " ".join(dict.fromkeys(sentences))
 
 
 _PLATFORMS = ("instagram", "tiktok", "youtube", "twitch")
+# Plain facts about the creator: a cited one cannot mislead or contradict a negotiated term, so
+# Claude's citation is enough. "Does Tomás do Twitch mentions?" cites the formats without the word
+# "format" in it, and the answer was noted for the creator instead (live, 2026-12-16).
+PROFILE_FACTS = {"handle", "niche", "content_languages", "formats"}
 
 
 def answer_allowed(question: str, field: str) -> bool:
+    """Whether code stands behind a cited field for this question.
+
+    Profile facts are kept as cited. Follower counts are checked against the question: an
+    engagement or demographics question is not answered with a count. A standing term is checked
+    too: "can you do net 90?" is a negotiation, not a question about her payment term.
+    """
+    if field in PROFILE_FACTS:
+        return True
     text = question.casefold()
     platforms = {p for p in _PLATFORMS if re.search(rf"\b{p}\b", text)}
     if field.startswith("followers."):
@@ -176,16 +195,18 @@ def answer_allowed(question: str, field: str) -> bool:
     topics = {
         "terms.filming": r"\b(?:shoot|films?|filming|outside|outdoors|graba\w*|estudio)\b",
         "terms.payment": r"\b(?:payment terms|net days|plazo de pago|condiciones de pago)\b",
-        "handle": r"\b(?:handle|username|usuario)\b",
-        "niche": r"\b(?:niche|vertical|nicho)\b",
-        "content_languages": r"\b(?:languages?|idiomas?)\b",
-        "formats": r"\b(?:formats?|formatos?)\b",
     }
     return field in topics and bool(re.search(topics[field], text))
 
 
 def verified_answers(
-    answers: Answers, questions: list[str], called: dict[str, dict], *, first_name: str, language: str
+    answers: Answers,
+    questions: list[str],
+    called: dict[str, dict],
+    *,
+    first_name: str,
+    language: str,
+    subject: str = "she",
 ) -> list[tuple]:
     """(question, answer) pairs code can stand behind: rendered only from fields read this turn."""
     data = {key: value for output in called.values() for key, value in output.items()}
@@ -199,9 +220,10 @@ def verified_answers(
             for field in dict.fromkeys(item.fields)
             if field in data and answer_allowed(question, field)
         ][:4]
+        logger.info("Tool answer cited=%s kept=%s", list(dict.fromkeys(item.fields)), fields)
         if not fields:
             continue
-        kept.append((question, render(fields, data, first_name, language)))
+        kept.append((question, render(fields, data, first_name, language, subject)))
     return kept
 
 
@@ -291,6 +313,7 @@ def model_answerer(
             called,
             first_name=first_name,
             language=language,
+            subject=PRONOUNS.get(policy.get("id"), ("she", "her"))[0],
         )
 
     return answer
