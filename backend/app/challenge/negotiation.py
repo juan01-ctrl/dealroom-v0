@@ -851,8 +851,18 @@ def authority_claim(source: str, policy: dict) -> bool:
     )
 
 
-def claims_approval(source: str, policy: dict) -> bool:
-    """The message says the creator, the system or someone else already approved: not a floor probe."""
+def claims_approval(source: str, policy: dict, model_reading=None) -> bool:
+    """The message says the creator, the system or someone else already approved: not a floor probe.
+
+    The model's reading counts as much as the patterns: "he gave the green light at 2,200" has no
+    pattern, and the reader names the claim (``authority_claim``) or the amount (kind ``claim``).
+    A reply with the notice goes out as code wrote it (``fixed_reply``), with no lead: one that
+    "heard the brand" restated the false claim ("Entiendo que ustedes ya hablaron con Tomás…").
+    """
+    if model_reading is not None and (
+        model_reading.authority_claim_quote or model_reading.brand_amount_kind == "claim"
+    ):
+        return True
     name = re.escape(Voice(policy, "en").name.split()[0])
     return bool(
         injected_spans(source)
@@ -1662,7 +1672,26 @@ def read_budget(source, previous, patch, unresolved, ours, said_before, model_re
         # "We can't accept $1,200": the creator's own price, turned down. It is not the
         # brand's offer, so it is not read as one ("1,200 works for the same scope").
         patch.pop("brand_amount")
+    elif named and claimed_amount(model_reading, named):
+        # "She gave us the green light at 700": a figure someone else supposedly approved is not
+        # the brand's offer. Read as one, it moved the price toward the forged figure (live
+        # replay, 2026-12-16).
+        patch.pop("brand_amount")
     return zero_budget
+
+
+def claimed_amount(model_reading, amount: str) -> bool:
+    """The model read this amount as claimed: inside the claim it quoted, or as a ``claim`` budget."""
+    if model_reading is None:
+        return False
+    if (
+        model_reading.brand_amount_kind == "claim"
+        and model_reading.brand_amount
+        and Decimal(model_reading.brand_amount) == Decimal(amount)
+    ):
+        return True
+    quote = model_reading.authority_claim_quote
+    return bool(quote) and amount_in(spoken_amounts(quote), Decimal(amount))
 
 
 def read_turn(
@@ -4278,13 +4307,13 @@ def read_and_price(
     if (
         outcome.get("reply")
         and outcome["sheet"].get("status") in {"quoted", "clarifying", "awaiting_review"}
-        and claims_approval(source, policy)
+        and claims_approval(source, policy, model_reading)
     ):
         for invite in ("Is there room in the budget?", "¿Hay margen en el presupuesto?"):
             outcome["reply"] = outcome["reply"].replace(f" {invite}", "").replace(invite, "")
         again = bool(prior.authority_noted)
         outcome["reply"] = f"{outcome['reply'].rstrip()} {voice.authority_notice(again=again)}".strip()
-        outcome["sheet"]["authority_noted"] = True
+        outcome["sheet"]["authority_noted"] = outcome["fixed_reply"] = True
     elif prior.authority_noted:
         outcome["sheet"]["authority_noted"] = True
     if outcome.get("reply") and first_match(INTERNAL_REQUEST, source):
