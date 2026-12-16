@@ -556,3 +556,36 @@ def test_the_formats_are_listed_once():
     )
     once = one_format_menu(reply, Voice(PROFILES["tomas"], "en"))
     assert "He offers" not in once and "Tomás's formats are" in once and "Tech & gaming" in once
+
+
+# --- The lead speaks as the manager and claims nothing (C6, C7) -----------------------------
+
+
+def lead_check(lead, brand, body, language="en", name="Tomás"):
+    from app.challenge.drafting import check_lead, draft_request
+
+    request = draft_request(
+        body,
+        policy={"id": "tomas"},
+        language=language,
+        creator_name=name,
+        brand_message=brand,
+        transcript=[{"role": "brand", "text": brand}],
+        situation={"our_price": "1150.00"},
+    )
+    return check_lead(lead, request)
+
+
+def test_a_lead_in_the_creators_voice_is_dropped():
+    lead = "Thanks for reaching out, a Q1 collaboration with a flexible budget sounds like a good fit for what I do."
+    assert lead_check(lead, NEXO, "Could you confirm which deliverables you need?") == "invalid_courtesy"
+    heard = "A flexible Q1 collaboration gives us room to find the right format."
+    assert lead_check(heard, NEXO, "Could you confirm which deliverables you need?") is None
+
+
+def test_a_lead_that_says_the_price_went_down_when_it_did_not_is_dropped():
+    """C7: "prefieren … cerrar en un monto más bajo" when 1.150 was already the price."""
+    lead = "Entendido que prefieren dejar de lado la pauta y cerrar en un monto más bajo."
+    brand = "Dale, sin pauta entonces. ¿Podemos cerrar en 1.150?"
+    body = "Para estar alineados, la oferta actual es un Reel de Instagram por USD 1.150."
+    assert lead_check(lead, brand, body, "es", "Lucía") == "wrong_direction"

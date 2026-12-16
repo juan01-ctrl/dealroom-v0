@@ -602,7 +602,7 @@ class Voice:
         ):
             parts.append(
                 self.pick(
-                    f"The smaller option still fits it: {self.option(terms, still)}.",
+                    f"A smaller option fits that budget: {self.option(terms, still)}.",
                     f"La opción más chica sigue entrando: {self.option(terms, still)}.",
                 )
             )
