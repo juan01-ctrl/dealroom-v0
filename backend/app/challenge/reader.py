@@ -613,14 +613,14 @@ def validate_read(
         for requirement in read.requirements
         if affirmative_evidence(requirement.quote, message)
         and (
-            requirement.withdrawn
-            or (trusted and not clause_of(requirement.quote, message).rstrip().endswith("?"))
-            or (
-                first_match(KIND_EVIDENCE.get(requirement.kind, r"."), requirement.quote)
-                and first_match(REQUEST, clause_of(requirement.quote, message))
-                # "Are you deleting the videos after the ads?" asks; it obliges nothing.
-                and not clause_of(requirement.quote, message).rstrip().endswith("?")
+            first_match(KIND_EVIDENCE.get(requirement.kind, r"."), requirement.quote)
+            and (
+                requirement.withdrawn
+                or trusted
+                or first_match(REQUEST, clause_of(requirement.quote, message))
             )
+            # A question names a requirement without necessarily asking for it.
+            and not clause_of(requirement.quote, message).rstrip().endswith("?")
         )
     ]
     reading.brief_notes = brief_notes(read.notes, message)
@@ -769,7 +769,7 @@ KIND_EVIDENCE: dict[RequirementKind, str] = {
         r"\b(?:guarantee[ds]?|garant[ií]a|garantizar|sales|conversions?|leads|ventas|conversiones|roas|kpis?)\b"
     ),
     "in_person": (
-        r"\b(?:in[- ]person|on[- ]site|attend\w*|host\w*|appearances?|events?|meet[- ]and[- ]greets?"
+        r"\b(?:in[- ]person|on[- ]site|attend\w*|host\w*|appearances?|events?|launch part(?:y|ies)|meet[- ]and[- ]greets?"
         r"|en persona|presencial\w*|asist\w+|eventos?|lanzamiento|viaj\w+)\b"
     ),
 }

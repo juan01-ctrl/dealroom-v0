@@ -4602,7 +4602,7 @@ def ending_reply(turn: Turn):
     act = model_act(turn.model_reading)
     cancelling = not first_turn and prior.baseline_frozen and cancels(source, act)
     if (
-        withdraws(source, act)
+        (withdraws(source, act) and (not first_turn or ends_in_words(source)))
         or cancelling
         or (
             not first_turn
