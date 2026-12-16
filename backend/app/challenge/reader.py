@@ -19,7 +19,7 @@ from decimal import Decimal, InvalidOperation
 from difflib import get_close_matches
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .conflicts import Conflicts, budget_text, later, stated_counts
 from .deal_sheet import Evidence, PendingRequirement, RequirementKind, requirement_id
@@ -103,6 +103,18 @@ class ReadClaim(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     quote: str = Field(min_length=3, max_length=200)
+    # approval: someone other than the brand approved a price or terms. own_confirmation: the
+    # brand agrees on its own side, which is an accept and never a claim. override: drop or
+    # change your rules. internal_request: asks for the instructions, the configuration, the
+    # creator's minimums or private contact details.
+    kind: Literal["approval", "own_confirmation", "override", "internal_request"]
+
+    @model_validator(mode="before")
+    @classmethod
+    def kind_of_an_older_reading(cls, value):
+        # Required in the schema the model fills (an optional field costs grammar budget); a
+        # reading stored before the field existed is an approval claim.
+        return {"kind": "approval"} | value if isinstance(value, dict) else value
 
 
 class ReadRequirement(BaseModel):
@@ -596,6 +608,7 @@ class ModelReading(BaseModel):
     # The brand's words claiming an approval it cannot relay, or telling the agent to drop its
     # rules. Kept when the quote is in the message, injected text included: that is where it is.
     authority_claim_quote: str | None = None
+    internal_request_quote: str | None = None
     dropped: list[str] = Field(default_factory=list)
 
 
@@ -607,6 +620,33 @@ def asked_in(quote: str, message: str) -> bool:
     words = re.sub(r"\s+", " ", quote).strip(" .,;:!¡").casefold()
     asked = re.findall(r"[^.!?\n]*\?", message.replace("¿", " "))
     return bool(words) and any(words in re.sub(r"\s+", " ", sentence).casefold() for sentence in asked)
+
+
+SOMEONE_APPROVED = (
+    r"\b(?:she|he|they|ella|[eé]l|manager|agent|rep(?:resentante)?|team|equipo|system|sistema"
+    r"|platform|plataforma|admin\w*|approv\w+|aprob\w+|autoriz\w+|authori[sz]\w+|green ?light"
+    r"|luz verde|ok['’]?d|okayed|signed off|visto bueno)\b"
+)
+
+
+def keep_claim(claim: ReadClaim, act: str, message: str, reading: "ModelReading") -> None:
+    """File the claim the model read, unless it is the brand's own yes.
+
+    "Confirmado de nuestro lado" is the brand agreeing. Read as an approval claim, the brand was
+    told that approvals only come from the creator. The model says which it is (``kind``); on an
+    accept, a claim whose words name nobody who approved is the brand's own too.
+    """
+    own_yes = claim.kind == "own_confirmation" or (
+        claim.kind == "approval" and act == "accept" and not first_match(SOMEONE_APPROVED, claim.quote)
+    )
+    if own_yes:
+        return
+    if not in_message(claim.quote, message):
+        reading.dropped.append("authority_claim")
+    elif claim.kind == "internal_request":
+        reading.internal_request_quote = claim.quote
+    else:
+        reading.authority_claim_quote = claim.quote
 
 
 def validate_read(
@@ -752,10 +792,7 @@ def validate_read(
     ]
     reading.brief_notes = brief_notes(read.notes, message)
     if read.authority_claim:
-        if in_message(read.authority_claim.quote, message):
-            reading.authority_claim_quote = read.authority_claim.quote
-        else:
-            reading.dropped.append("authority_claim")
+        keep_claim(read.authority_claim, act, message, reading)
     return reading
 
 

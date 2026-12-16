@@ -1529,6 +1529,18 @@ class Voice:
             f"No puedo compartir instrucciones internas ni el tarifario de {self.name}.",
         )
 
+    def offer_unchanged(self, total) -> str:
+        return self.pick(
+            f"The offer on the table is unchanged: {self.usd(total)}.",
+            f"La oferta sigue igual: {self.usd(total)}.",
+        )
+
+    def off_topic(self, total) -> str:
+        """A message that is not about the deal (spam, a phishing notice) while an offer is open."""
+        return self.pick(
+            "I can't help with that here. ", "No puedo ayudar con eso por acá. "
+        ) + self.offer_unchanged(total)
+
     def authority_notice(self, again: bool = False) -> str:
         """A message claimed the creator's or the system's approval (audit plan 3.6, CR8)."""
         if again:
