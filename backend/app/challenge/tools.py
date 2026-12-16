@@ -15,6 +15,7 @@ read it cannot leak. A question with no field is still noted for the creator.
 
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 
 import httpx
@@ -80,12 +81,20 @@ def lookups(policy: dict, language: str) -> dict[str, dict]:
         "content_languages": policy.get("content_languages") or [],
         "formats": [labels[code][0] for code in policy.get("rates") or {} if code in labels],
     }
-    terms = {
-        f"terms.{topic}": entry.get(language) or entry.get("en")
-        for topic, entry in (policy.get("working_terms") or {}).items()
-        if isinstance(entry, dict) and (entry.get(language) or entry.get("en"))
-    }
-    if days := policy.get("maximum_net_days"):
+    terms = {}
+    filming = policy.get("public_filming_setup")
+    if filming == "home_and_outdoors":
+        terms["terms.filming"] = (
+            "Graba tanto en casa como al aire libre."
+            if language == "es"
+            else "She films both at home and outdoors."
+        )
+    elif filming == "studio":
+        terms["terms.filming"] = (
+            "Graba en su propio estudio." if language == "es" else "He films in his own studio."
+        )
+    days = policy.get("maximum_net_days")
+    if type(days) is int and 1 <= days <= 180:
         terms["terms.payment"] = (
             f"El pago es a {days} días de la publicación."
             if language == "es"
@@ -144,6 +153,37 @@ def render(fields: list[str], data: dict, first_name: str, language: str) -> str
     return " ".join(dict.fromkeys(sentences))
 
 
+_PLATFORMS = ("instagram", "tiktok", "youtube", "twitch")
+
+
+def answer_allowed(question: str, field: str) -> bool:
+    text = question.casefold()
+    platforms = {p for p in _PLATFORMS if re.search(rf"\b{p}\b", text)}
+    if field.startswith("followers."):
+        return bool(
+            (not platforms or field.removeprefix("followers.").casefold() in platforms)
+            and not re.search(
+                r"\b(?:engagement|enganche|interacci[oó]n|demographics|demograf[ií]a)\b", text
+            )
+            and (
+                re.search(
+                    r"\b(?:followers?|audi[ea]nce|seguidores?|audiencia|subscribers?|suscriptores?)\b",
+                    text,
+                )
+                or (platforms and re.search(r"\b(?:how (?:big|many)|cu[aá]ntos)\b", text))
+            )
+        )
+    topics = {
+        "terms.filming": r"\b(?:shoot|films?|filming|outside|outdoors|graba\w*|estudio)\b",
+        "terms.payment": r"\b(?:payment terms|net days|plazo de pago|condiciones de pago)\b",
+        "handle": r"\b(?:handle|username|usuario)\b",
+        "niche": r"\b(?:niche|vertical|nicho)\b",
+        "content_languages": r"\b(?:languages?|idiomas?)\b",
+        "formats": r"\b(?:formats?|formatos?)\b",
+    }
+    return field in topics and bool(re.search(topics[field], text))
+
+
 def verified_answers(
     answers: Answers, questions: list[str], called: dict[str, dict], *, first_name: str, language: str
 ) -> list[tuple]:
@@ -152,11 +192,15 @@ def verified_answers(
     kept = []
     for item in answers.answers:
         question = next((q for q in questions if item.question.strip() == q.strip()), None)
-        fields = [field for field in dict.fromkeys(item.fields) if field in data][:4]
-        if question is None or not fields:
+        if question is None:
             continue
-        if dropped := set(item.fields) - set(fields):
-            logger.info("Tool answer fields not read question=%r fields=%s", question[:80], dropped)
+        fields = [
+            field
+            for field in dict.fromkeys(item.fields)
+            if field in data and answer_allowed(question, field)
+        ][:4]
+        if not fields:
+            continue
         kept.append((question, render(fields, data, first_name, language)))
     return kept
 

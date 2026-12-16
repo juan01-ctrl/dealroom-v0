@@ -601,7 +601,8 @@ def validate_read(
     asked = [
         question
         for question in read.questions
-        if in_message(question.quote, message) and (trusted or asked_in(question.quote, message))
+        if affirmative_evidence(question.quote, message)
+        and (trusted or asked_in(question.quote, message))
     ]
     reading.question_topics = [question.topic for question in asked]
     reading.price_quotes = [question.quote for question in asked if question.topic == "price"]

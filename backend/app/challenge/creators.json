@@ -1,6 +1,7 @@
 [
   {
     "id": "lucia",
+    "public_filming_setup": "home_and_outdoors",
     "name": "Lucía Ferraro",
     "voice": "Warm, upbeat, short messages and the occasional emoji.",
     "handle": "@lu.moves",
@@ -30,6 +31,7 @@
   },
   {
     "id": "tomas",
+    "public_filming_setup": "studio",
     "name": "Tomás Ibarra",
     "voice": "Direct and professional, dry humor, no emojis.",
     "handle": "TechConTomi",
