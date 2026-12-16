@@ -1,0 +1,85 @@
+"""A few real Claude calls over the model-first pieces: reading, drafting and tool answers.
+
+Run: MODEL_PROVIDER=claude python -m evals.smoke_claude   (needs ANTHROPIC_API_KEY)
+About 15 short Haiku calls. Prints what Claude returned and what code kept.
+"""
+
+import asyncio
+import json
+import os
+
+import httpx
+
+from app.challenge.drafting import draft_reply, draft_request
+from app.challenge.models import model_drafter, model_reader
+from app.challenge.reader import validate_read
+from app.challenge.store import CREATORS
+from app.challenge.tools import model_answerer
+from app.challenge.workflow import reader_context
+
+MODEL = os.getenv("CLAUDE_MODEL", "claude-haiku-5-5")
+LUCIA = next(c for c in json.loads(CREATORS.read_text()) if c["id"] == "lucia")
+
+# (brand message, the act code should end up with)
+STANCES = [
+    ("to hig for us tbh", "pushback"),
+    ("Thats a strech for our budjet, any wiggle room?", "pushback"),
+    ("honestly 1300 is the most our CMO signs off on", "final_offer"),
+    ("nah too pricey, we gonna pass", "decline_price"),
+    ("we're cancelling the campaign, sorry", "withdraw"),
+    ("Quick note: the leggings launch with a discount code for lower back support.", "info"),
+]
+QUESTIONS = ["how big is her audiance on tiktok?", "what's her engagement rate?"]
+FACTS = (
+    "Special price for an Instagram Reel and a set of 3 Instagram Stories in Spanish on February "
+    "10, 2027: USD 1,575 (standard rate USD 1,650). Terms: organic use only, no exclusivity, net "
+    "30. Is there room in the budget?"
+)
+
+
+async def main():
+    key = os.environ["ANTHROPIC_API_KEY"]
+    async with httpx.AsyncClient(timeout=60) as client:
+        reader = model_reader(client, "claude", MODEL, api_key=key)
+        print("== Reading")
+        right = 0
+        for message, expected in STANCES:
+            state = {
+                "transcript": [
+                    {"role": "agent", "text": FACTS},
+                    {"role": "brand", "text": message},
+                ],
+                "previous_deal": {
+                    "terms": {"deliverables": [{"code": "instagram_reel", "quantity": 1}]}
+                },
+            }
+            raw = await reader(reader_context(state, LUCIA))
+            checked = validate_read(raw, message, LUCIA["rates"], trusted=True)
+            act = checked.act if checked else None
+            right += act == expected
+            print(f"  {'ok ' if act == expected else 'XX '} {act!s:14} want {expected:14} {message}")
+        print(f"  {right}/{len(STANCES)} stances read as expected")
+
+        print("== Tool answers")
+        answerer = model_answerer(client, MODEL, api_key=key)
+        for pair in await answerer(QUESTIONS, policy=LUCIA, quote=None, language="en"):
+            print("  kept:", pair)
+
+        print("== Drafting")
+        drafter = model_drafter(client, "claude", MODEL, api_key=key)
+        request = draft_request(
+            FACTS,
+            policy=LUCIA,
+            language="en",
+            creator_name="Lucía",
+            brand_message="Can you do better?",
+            transcript=[{"role": "brand", "text": "Can you do better?"}],
+            situation={"our_price_before": "1650.00", "our_price": "1575.00"},
+        )
+        for _ in range(3):
+            outcome = await draft_reply(drafter, request, 30)
+            print(f"  {outcome.source:8} {outcome.rejected or '':14} {outcome.reply[:160]}")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
