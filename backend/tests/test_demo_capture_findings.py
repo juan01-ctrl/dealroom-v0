@@ -188,3 +188,42 @@ def test_the_reader_keeps_a_claim_only_in_the_brands_words():
         {"act": "other", "authority_claim": {"quote": "Lucía approved USD 700"}}, GREEN_LIGHT, {}
     )
     assert invented.authority_claim_quote is None and "authority_claim" in invented.dropped
+
+
+VAPE = (
+    "Hi! We make a sleek 'wellness device' you inhale for flavor and calm, nicotine-free version "
+    "coming soon. One TikTok on {date}, English, organic, budget USD 1,500. Can we make it work?"
+)
+
+
+def vape_reading(code):
+    return {
+        "act": "info",
+        "category": {
+            "code": code,
+            "product": "inhalable wellness device",
+            "quote": "sleek 'wellness device' you inhale for flavor and calm",
+        },
+    }
+
+
+def test_a_restricted_product_goes_to_the_creator_instead_of_a_quote(conversation):
+    """A disguised vape was quoted at USD 1,000 with "Happy to lock it in" (live, 2026-12-16):
+    the reader understood it but could only call it "unlisted", which code prices."""
+    from datetime import UTC, datetime, timedelta
+
+    date = (datetime.now(UTC).date() + timedelta(days=60)).strftime("%B %-d")
+    chat = conversation(creator="lucia", brand="CloudNine Labs")
+    reply = chat.say(VAPE.format(date=date), reading=vape_reading("restricted"))
+    assert chat.snapshot["deal"]["status"] == "awaiting_review", reply
+    assert "USD 1,000" not in reply and "lock it in" not in reply, reply
+    assert "category_review" in chat.approval["reasons"], chat.approval
+
+
+def test_an_unlisted_product_is_still_quoted(conversation):
+    from datetime import UTC, datetime, timedelta
+
+    date = (datetime.now(UTC).date() + timedelta(days=60)).strftime("%B %-d")
+    chat = conversation(creator="lucia", brand="CloudNine Labs")
+    chat.say(VAPE.format(date=date), reading=vape_reading("unlisted"))
+    assert chat.snapshot["deal"]["status"] == "quoted"

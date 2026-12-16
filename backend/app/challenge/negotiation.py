@@ -2059,8 +2059,12 @@ def screen(source, sheet: DealSheet, policy, now, voice, category_hint, *, prior
         return result(sheet, "declined", voice.decline_blocked(min(confirmed)))
     # An unverified category may have come from an earlier model hint on an open brief.
     # Keep it unclassified on the sheet so a later message cannot turn it into a decline.
-    review_category = offered.category in blocked or (
-        bool(blocked & grounded.keys()) and not (stated - GENERIC_CATEGORIES)
+    review_category = (
+        offered.category in blocked
+        or (bool(blocked & grounded.keys()) and not (stated - GENERIC_CATEGORIES))
+        # Read as restricted: quoted "a 'wellness device' you inhale" as an ordinary product
+        # (live, 2026-12-16). The reader checked the quote; the creator decides.
+        or bool(getattr(category_hint, "restricted", False))
     )
     if review_category:
         sheet.terms = terms.model_copy(update={"category": "unclassified"})

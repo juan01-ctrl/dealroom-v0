@@ -123,7 +123,9 @@ class ReadDate(BaseModel):
 class ReadCategory(BaseModel):
     model_config = ConfigDict(extra="forbid")
     # "unlisted": a real product that none of the codes describe ("watches", "a dental clinic").
-    code: CategoryCode | Literal["unlisted"]
+    # "restricted": age-restricted or regulated (nicotine, vaping, cannabis, weapons, adult
+    # content, prescription drugs), or described so as to hide what it is.
+    code: CategoryCode | Literal["unlisted", "restricted"]
     product: str = Field(min_length=2, max_length=60)
     quote: str = Field(min_length=1, max_length=160)
 
@@ -443,7 +445,7 @@ def valid_category(read: ReadCategory, message: str) -> str | None:
         read.product,
     ):
         return None
-    return "other" if read.code == "unlisted" else read.code
+    return "other" if read.code == "unlisted" else read.code  # "restricted" stays as read
 
 
 def valid_language(read: ReadLanguage, message: str) -> tuple[str | None, FieldIssue | None]:
