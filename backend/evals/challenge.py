@@ -35,8 +35,8 @@ from app.challenge.models import (
     NEGOTIATOR_SYSTEM,
     SYSTEM,
     VERIFY_SYSTEM,
-    model_drafter,
     model_interpreter,
+    model_reply_selector,
     prompt_fingerprint,
 )
 from app.challenge.negotiation import package
@@ -964,7 +964,7 @@ async def worker_once():
     ):
         interpreter = model_interpreter(client, provider, model, api_key=os.getenv("ANTHROPIC_API_KEY"))
         drafter = (
-            model_drafter(client, provider, model, api_key=os.getenv("ANTHROPIC_API_KEY"))
+            model_reply_selector(client, provider, model, api_key=os.getenv("ANTHROPIC_API_KEY"))
             if drafting_enabled(provider, os.getenv("REPLY_DRAFTING", "auto"))
             else None
         )
@@ -1021,7 +1021,9 @@ async def evaluate(args):
             if args.no_drafting
             or not drafting_enabled(args.provider, os.getenv("REPLY_DRAFTING", "auto"))
             else Drafting(
-                model_drafter(draft_client, args.provider, model, api_key=os.getenv("ANTHROPIC_API_KEY"))
+                model_reply_selector(
+                    draft_client, args.provider, model, api_key=os.getenv("ANTHROPIC_API_KEY")
+                )
             )
         )
         reader, judge = (

@@ -31,8 +31,8 @@ from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 from app.challenge.api import create_app
 from app.challenge.models import (
     INFERENCE_TIMEOUT_SECONDS,
-    model_drafter,
     model_interpreter,
+    model_reply_selector,
     prompt_fingerprint,
     structured_caller,
 )
@@ -374,7 +374,7 @@ async def run_trial(clients, args, scenario: dict, runtime: dict) -> dict:
     ):
         interpreter = model_interpreter(clients["agent"], provider, model, api_key=key)
         drafter = (
-            model_drafter(clients["agent"], provider, model, api_key=key)
+            model_reply_selector(clients["agent"], provider, model, api_key=key)
             if drafting_enabled(provider, os.getenv("REPLY_DRAFTING", "auto"))
             else None
         )
