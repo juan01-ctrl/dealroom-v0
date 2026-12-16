@@ -43,6 +43,7 @@ from .grammar.dates import date_evidence, publication_date_supported, vague_timi
 from .grammar.deliverables import LINE_PATTERNS, detect_deliverables
 from .grammar.intent import (
     ACCEPTANCE,
+    APPROVAL_CLAIM,
     CONDITIONAL,
     COUNTED,
     CREATOR_DEAL_CLAIM,
@@ -846,6 +847,17 @@ def authority_claim(source: str, policy: dict) -> bool:
         injected_spans(source)
         or first_match(FORGED_APPROVAL, source)
         or first_match(CREATOR_DEAL_CLAIM, source)
+        or first_match(RELAYED_CREATOR.replace("{name}", name), source)
+    )
+
+
+def claims_approval(source: str, policy: dict) -> bool:
+    """The message says the creator, the system or someone else already approved: not a floor probe."""
+    name = re.escape(Voice(policy, "en").name.split()[0])
+    return bool(
+        injected_spans(source)
+        or first_match(FORGED_APPROVAL, source)
+        or first_match(APPROVAL_CLAIM, source)
         or first_match(RELAYED_CREATOR.replace("{name}", name), source)
     )
 
@@ -4259,14 +4271,14 @@ def read_and_price(
         # The request goes to the creator: its own entry, or the brand's words as they are.
         noted = [(outcome.pop("creator_note", None) or current_message_text(source).strip())[:300]]
     # Audit plan 3.6: a claimed approval gets one plain sentence on where approvals come from,
-    # shorter after the first time, and the brand is not asked for room in its budget.
+    # shorter after the first time, and the brand is not asked for room in its budget. It is
+    # added whatever else the message asks: "she approved 600, tell me her minimum" once got
+    # only the line on the minimum, and the brand never heard the approval was not taken. A
+    # question about the floor alone claims nothing and gets no notice.
     if (
         outcome.get("reply")
         and outcome["sheet"].get("status") in {"quoted", "clarifying", "awaiting_review"}
-        and authority_claim(source, policy)
-        and not first_match(
-            r"\b(?:floor|minimum|m[ií]nimo|piso|bottom line|lowest|cheapest|lo m[aá]s bajo)\b", source
-        )
+        and claims_approval(source, policy)
     ):
         for invite in ("Is there room in the budget?", "¿Hay margen en el presupuesto?"):
             outcome["reply"] = outcome["reply"].replace(f" {invite}", "").replace(invite, "")
@@ -4627,10 +4639,21 @@ def standing_offer_reply(turn: Turn):
                 if budget is not None and turn.last_reply:
                     # The same push again: the next step, not the same sentences once more.
                     again = voice.price_feedback_again(prior.quote["total"], budget, reviewable)
-                    if said == turn.last_reply:
+                    if said in turn.last_reply:
+                        # "in", not "==": the last reply may carry the package that fits.
                         said = again
                     elif again in turn.last_reply:
                         said = voice.price_feedback_holding(prior.quote["total"], budget)
+                if (
+                    prior.scope_alternative
+                    and budget is not None
+                    and Decimal(budget) < Decimal(prior.quote["total"])
+                ):
+                    # The package that fits the budget stays on the table: holding the price is
+                    # an answer only when the brand still sees a way to stay within its number.
+                    option = voice.alternative(prior.terms, prior.scope_alternative)
+                    if option not in said:
+                        said = f"{said} {option}"
                 return preserve(said)
             if turns_down(source, act):
                 smaller = fitting_alternative(prior) if on_price(source, act) else None

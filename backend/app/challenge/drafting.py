@@ -104,6 +104,13 @@ COMMITMENT = re.compile(
     re.IGNORECASE,
 )
 LEAD_MAX = 200
+# A sentence that thanks the brand. A reply opens with at most one: a body that already thanks
+# ("Thanks for thinking of Lucía." in a decline) takes no courtesy and no thanking lead before it.
+THANKS = re.compile(
+    r"^\s*(?:¡\s*)?(?:thanks|thank you|many thanks|much appreciated|(?:we |i )?appreciate"
+    r"|(?:muchas )?gracias|(?:te|les) agradezco|agradecemos)\b",
+    re.IGNORECASE,
+)
 
 
 def opening(text: str) -> str:
@@ -448,6 +455,9 @@ async def draft_reply(
     if choice == "original":
         return DraftResult(request.template, "template")
     body = request.template.removeprefix(request.original_opener).lstrip()
+    if THANKS.match(body) and (choice in COURTESY["en"] or THANKS.match(choice)):
+        # The body thanks the brand already; a second thanks in front reads like a bot.
+        return DraftResult(request.template, "template", "double_thanks")
     if choice not in COURTESY["en"]:
         return DraftResult(f"{choice.strip()} {body}", "model")
     courtesy = COURTESY[request.language][choice]

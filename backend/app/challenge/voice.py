@@ -1275,15 +1275,15 @@ class Voice:
             # The brand already gave its number: never ask for it again. Say where it stands
             # and the one way forward the rules allow.
             gap = self.pick(
-                f"{self.usd(budget)} is below the {self.usd(amount)} rate for this scope.",
-                f"{self.usd(budget)} queda por debajo de la tarifa de {self.usd(amount)} para este alcance.",
+                f"{self.usd(budget)} is below the {self.usd(amount)} price for this scope.",
+                f"{self.usd(budget)} queda por debajo del precio de {self.usd(amount)} para este alcance.",
             )
             step = (
                 self.pick(
-                    " If that's as far as you can go, tell me it's your final number and I'll "
-                    "see what's possible.",
-                    " Si es lo máximo que pueden, confírmenme que es su número final y veo qué es "
-                    "posible.",
+                    f" If {self.usd(budget)} is your final offer, say so and I'll give you a firm "
+                    "answer.",
+                    f" Si {self.usd(budget)} es su oferta final, díganmelo y les doy una respuesta "
+                    "en firme.",
                 )
                 if reviewable
                 else self.pick(
@@ -1314,17 +1314,17 @@ class Voice:
         """A second identical push: name the concrete choices instead of repeating them."""
         if reviewable:
             return self.pick(
-                f"The {self.usd(amount)} rate holds on my side. Two ways forward: confirm "
-                f"{self.usd(budget)} is your final number and I'll see what's possible, or change the scope "
-                "(fewer deliverables, for example) and I'll reprice it.",
-                f"De mi lado la tarifa de {self.usd(amount)} se mantiene. Dos caminos: me confirman "
-                f"que {self.usd(budget)} es su número final y veo qué es posible, o ajustan el alcance "
-                "(menos entregables, por ejemplo) y lo recotizo.",
+                f"The {self.usd(amount)} price holds on my side. Two ways forward: confirm "
+                f"{self.usd(budget)} is your final offer and I'll give you a firm answer, or change "
+                "the scope (fewer deliverables, for example) and I'll reprice it.",
+                f"De mi lado el precio de {self.usd(amount)} se mantiene. Dos caminos: me confirman "
+                f"que {self.usd(budget)} es su oferta final y les doy una respuesta en firme, o ajustan "
+                "el alcance (menos entregables, por ejemplo) y lo recotizo.",
             )
         return self.pick(
-            f"The {self.usd(amount)} rate holds on my side. Tell me what you'd change in the scope "
+            f"The {self.usd(amount)} price holds on my side. Tell me what you'd change in the scope "
             "and I'll reprice it.",
-            f"De mi lado la tarifa de {self.usd(amount)} se mantiene. Díganme qué cambiarían del "
+            f"De mi lado el precio de {self.usd(amount)} se mantiene. Díganme qué cambiarían del "
             "alcance y lo recotizo.",
         )
 
@@ -1333,10 +1333,10 @@ class Voice:
         return self.pick(
             f"I hear you, and I'd rather find something that works than go back and forth: "
             f"{self.usd(amount)} is where I can be for this scope. If {self.usd(budget)} is truly "
-            "your ceiling, tell me it's final and I'll see what's possible.",
+            "your ceiling, tell me it's final and I'll give you a firm answer.",
             f"Los entiendo, y prefiero encontrar algo que funcione antes que ir y venir: "
             f"{self.usd(amount)} es donde puedo estar para este alcance. Si {self.usd(budget)} es "
-            "de verdad su tope, díganme que es final y veo qué es posible.",
+            "de verdad su tope, díganme que es final y les doy una respuesta en firme.",
         )
 
     def creator_approved(self) -> str:

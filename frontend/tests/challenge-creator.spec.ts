@@ -140,6 +140,8 @@ test("settings show active exclusives and guard unsaved edits", async ({ page })
     active_deals: [{ category: "sports_drinks", brand: "Hidra", start_date: null, end_date: "2027-01-15" }],
   } }));
   await page.goto("/");
+  // Tab before the app has rendered lands on nothing (flaky in CI): wait for the link first.
+  await expect(page.getByRole("link", { name: "Skip to main content" })).toBeAttached();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("link", { name: "Skip to main content" })).toBeFocused();
   await page.getByLabel("View as").selectOption("lucia");
