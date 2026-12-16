@@ -555,9 +555,28 @@ def feedback_kind(source: str, act: str | None = None) -> str | None:
 
 def pushes_on_price(source: str, act: str | None = None) -> bool:
     """The brand objects to our price or asks for a better one ("can you do better?")."""
-    if act is not None:
-        return act in {"pushback", "final_offer", "decline_price"}
-    return bool(first_match(PUSHBACK, source)) or objects_to_price(source)
+    if act not in {None, "pushback", "final_offer", "decline_price"}:
+        return False
+    if first_match(r"\b(?:discount code|lower back|c[oó]digo de descuento)\b", source):
+        # Product and campaign language cannot carry the price signal. Other clauses still can.
+        source = re.sub(
+            r"\b(?:discount code|lower back|c[oó]digo de descuento)\b",
+            "",
+            source,
+            flags=re.IGNORECASE,
+        )
+    return bool(
+        first_match(PRICE_PUSH, source)
+        or first_match(
+            r"\b(?:to[o]? hi(?:g|gh)|stre(?:t)?ch for our bu(?:dg|dj)et|"
+            r"(?:adjust|ajustar(?:lo|la)?) (?:it |un )?(?:a bit|poco)|"
+            r"se nos va(?: \w+){0,3} de presupuesto|outside (?:our|the) budget|"
+            r"(?:lower|better|reduce) (?:the|your|that) (?:rate|price)|"
+            r"(?:discount|descuento) (?:on|en|para)|too pricey|caro)\b",
+            source,
+        )
+        or objects_to_price(source)
+    )
 
 
 def on_price(source: str, act: str | None = None) -> bool:
@@ -569,7 +588,7 @@ def on_price(source: str, act: str | None = None) -> bool:
 
 def firm_offer(source: str, act: str | None = None) -> bool:
     """A last offer ("$900 firm", "that's our final number")."""
-    return act == "final_offer" if act is not None else is_firm_offer(source)
+    return act in {None, "final_offer"} and not injected_spans(source) and is_firm_offer(source)
 
 
 def turns_down(source: str, act: str | None = None) -> bool:
