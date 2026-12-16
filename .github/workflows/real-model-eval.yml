@@ -31,7 +31,7 @@ jobs:
     timeout-minutes: 120
     services:
       test-db:
-        image: postgres:17
+        image: public.ecr.aws/docker/library/postgres:17
         env:
           POSTGRES_USER: challenge_test
           POSTGRES_PASSWORD: isolated-test
