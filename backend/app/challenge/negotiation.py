@@ -570,7 +570,7 @@ def pushes_on_price(source: str, act: str | None = None) -> bool:
         or first_match(
             r"\b(?:to[o]? hi(?:g|gh)|stre(?:t)?ch for our bu(?:dg|dj)et|"
             r"(?:adjust|ajustar(?:lo|la)?) (?:it |un )?(?:a bit|poco)|"
-            r"se nos va(?: \w+){0,3} de presupuesto|outside (?:our|the) budget|"
+            r"se nos va(?: \w+){0,3} de presupuesto|outside (?:our|the) budget|pricey for us|best (?:price|rate)|"
             r"(?:lower|better|reduce) (?:the|your|that) (?:rate|price)|"
             r"(?:discount|descuento) (?:on|en|para)|too pricey|caro)\b",
             source,
@@ -2924,6 +2924,20 @@ def model_questions(model_reading) -> dict:
     }
 
 
+def question_answer(question, voice, quote, tool_answers, source, reply):
+    if (
+        reply
+        and pushes_on_price(source)
+        and first_match(r"\b(?:send|share|enviar|mandar|compartir)\b", question)
+        and first_match(r"\b(?:media kit|kit de prensa)\b", question)
+    ):
+        return voice.pick(
+            "I don't have a media kit to send here.",
+            "No tengo un media kit para mandar desde acá.",
+        )
+    return working_answer(question, voice, quoted_formats(quote), tool_answers)
+
+
 def cover_questions(
     source: str,
     voice: Voice,
@@ -2977,21 +2991,7 @@ def cover_questions(
             # for the creator, so the model's topic must not note it again (it did in a retest).
             answered_here.add(question)
             continue
-        if (
-            reply
-            and pushes_on_price(source)
-            and first_match(r"\b(?:send|share|enviar|mandar|compartir)\b", question)
-            and first_match(r"\b(?:media kit|kit de prensa)\b", question)
-        ):
-            working_answers.append(
-                voice.pick(
-                    "I don't have a media kit to send here.",
-                    "No tengo un media kit para mandar desde acá.",
-                )
-            )
-            answered_here.add(question)
-            continue
-        if working := working_answer(question, voice, quoted_formats(quote), tool_answers):
+        if working := question_answer(question, voice, quote, tool_answers, source, reply):
             # Her working terms or her data (tools.py) answer it: nothing to note or defer.
             if working not in reply and working not in working_answers:
                 working_answers.append(working)

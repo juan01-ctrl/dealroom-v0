@@ -1023,6 +1023,21 @@ async def run_graph(graph, payload, config, announce=None, **options):
         return latest
 
 
+def blocked_action(action, runtime):
+    if runtime and runtime.get("production") and runtime.get("publication_mode") != "autonomous":
+        return HELD, {"type": "PublicationPaused", "terminal": True}
+    if action.get("attempts", 1) > 3:
+        return FAILED, {"type": "AttemptsExhausted", "terminal": True}
+    return None
+
+
+def log_unexpected_turn_error(action, error, *, production: bool):
+    if production:
+        logger.error("Chat turn %s failed unexpectedly (%s)", action["id"], type(error).__name__)
+    else:
+        logger.exception("Chat turn %s failed unexpectedly", action["id"])
+
+
 async def process_one(store, graph, runtime=None):
     """Run one queued brand turn. ``runtime`` is stamped on the turn's log record.
 
@@ -1044,13 +1059,9 @@ async def process_one(store, graph, runtime=None):
     production = bool(runtime and runtime.get("production"))
     budget_token = active_budget.set(TurnBudget() if production else None)
     try:
-        if production and runtime.get("publication_mode") != "autonomous":
+        if blocked := blocked_action(action, runtime):
             await give_up(store, action, terminal=True)
-            result, failure = HELD, {"type": "PublicationPaused", "terminal": True}
-            return True
-        if action.get("attempts", 1) > 3:
-            await give_up(store, action, terminal=True)
-            result, failure = FAILED, {"type": "AttemptsExhausted", "terminal": True}
+            result, failure = blocked
             return True
         saved = await graph.aget_state(config) if graph.checkpointer else None
         # A turn the guard blocked ended with no reply to send. Retrying it means working the
@@ -1146,10 +1157,7 @@ async def process_one(store, graph, runtime=None):
         }
     except Exception as error:
         # Code errors (TypeError, AttributeError…) do not fix themselves on retry.
-        if production:
-            logger.error("Chat turn %s failed unexpectedly (%s)", action["id"], type(error).__name__)
-        else:
-            logger.exception("Chat turn %s failed unexpectedly", action["id"])
+        log_unexpected_turn_error(action, error, production=production)
         await give_up(store, action, terminal=True)
         result = FAILED
         failure = {

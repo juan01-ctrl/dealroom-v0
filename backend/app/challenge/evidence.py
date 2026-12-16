@@ -7,12 +7,15 @@ from typing import Literal
 
 from .grammar.clauses import hypothetical_spans, inside, reported
 from .grammar.money import CASH, NON_USD, NUMBER, POSTFIX_CASH, cash_value, injected_spans
+from .grammar.numbers import spoken_amounts
 
 AmountKind = Literal[
     "current_offer", "budget", "comparison", "metric", "historical", "conditional", "ambiguous"
 ]
 
-_AMOUNT = re.compile(rf"(?<![\w+−-])({NUMBER})(?:[ \t]?(k)\b)?(?!\w|[.,]\d)", re.IGNORECASE)
+_AMOUNT = re.compile(
+    rf"(?:(?<![\w+−-])|(?<=USD))({NUMBER})(?:[ \t]?(k)\b)?(?:(?!\w|[.,]\d)|(?=USD\b))", re.IGNORECASE
+)
 _BOUNDARY = re.compile(r"[;!?\n]|(?<!\d)\.|\.(?!\d)|\b(?:but|pero|sino)\b", re.IGNORECASE)
 _COMPARISON = re.compile(
     r"\b(?:quoted|charges?|cobra(?:n|ba)?|cotiz[oó]|cotizaron|pidieron)\b"
@@ -91,6 +94,7 @@ def classify_amount(message: str, start: int, end: int) -> AmountEvidence:
 
 def supports_amount(message: str, value: str, quote: str) -> bool:
     """Check all occurrences so identical numbers in different clauses keep their provenance."""
+    message, quote = spoken_amounts(message), spoken_amounts(quote)
     target = Decimal(value)
     quote_spans = (
         [m.span() for m in re.finditer(re.escape(quote), message, re.IGNORECASE)] if quote else []
