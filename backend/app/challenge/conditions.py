@@ -87,6 +87,8 @@ def update_conditions(previous, message, source_id, offer_id, *, trusted=True):
 
 def close_blocker(sheet, *, revision_id=None, now=None):
     """Check unresolved obligations on the effective sheet, including preserved-turn flags."""
+    if sheet.get("paused"):
+        return "paused"
     if sheet.get("pending_conditions"):
         return "approval"
     if sheet.get("pending_requirements"):

@@ -3738,10 +3738,42 @@ def retired_proposal_turn(source: str, prior: DealSheet, outcome: dict, policy: 
     }
 
 
+def resume_paused(prior: DealSheet, source: str, policy: dict, now: datetime) -> dict | None:
+    if (
+        not prior.paused
+        or injected_spans(source)
+        or not first_match(
+            r"^\s*(?:we(?:['’]d| would) like to resume|let['’]s resume|"
+            r"let['’]s pick this back up|queremos retomar)[.!]?\s*$",
+            source,
+        )
+    ):
+        return None
+    voice = Voice(policy, prior.reply_language or "en")
+    expired = prior.valid_until and datetime.fromisoformat(prior.valid_until) <= now
+    if expired:
+        reply = voice.pick(
+            "We can pick this back up. The offer expired, so we’ll need a fresh quote.",
+            "Podemos retomar. La oferta venció, así que necesitamos una nueva cotización.",
+        )
+    else:
+        reply = voice.pick(
+            "We can pick this back up. The offer is still available.",
+            "Podemos retomar. La oferta sigue vigente.",
+        )
+    return result(prior.model_copy(update={"paused": None}), prior.status, reply, tier=prior.tier) | {
+        "preserve_offer": True,
+        "fixed_reply": True,
+    }
+
+
 def negotiate(*args, **kwargs):
     """Apply brand restrictions even on early returns and preserved offers."""
     prior = DealSheet.model_validate(kwargs.get("previous") or {})
     source = current_message_text(args[0])
+    now = args[3] if len(args) > 3 else kwargs["now"]
+    if resumed := resume_paused(prior, source, args[2], now):
+        return resumed
     pending, cleared = update_conditions(
         prior.pending_conditions,
         source,
@@ -3757,7 +3789,6 @@ def negotiate(*args, **kwargs):
     sheet.pop("pending_conditions", None)
     if sheet.get("status") in {"withdrawn", "declined"}:
         return outcome
-    now = args[3] if len(args) > 3 else kwargs["now"]
     if outcome.get("accept") and prior.valid_until and datetime.fromisoformat(prior.valid_until) <= now:
         voice = Voice(args[2], sheet.get("reply_language") or "en")
         reply = voice.pick(
@@ -4691,7 +4722,9 @@ def ending_reply(turn: Turn):
         if act is not None and not first_turn and not ends_in_words(source):
             # Ending is final: the conversation takes no more messages. Claude's reading alone
             # ("we'll circle back on this one") says goodbye and leaves the offer where it is.
-            return turn.preserve(voice.left_open(amendment=prior.baseline_frozen))
+            pause = turn.preserve(voice.left_open(amendment=prior.baseline_frozen))
+            pause["sheet"]["paused"] = True
+            return pause | {"fixed_reply": True}
         if cancelling:
             # Only the creator can release a signed deal: flag it and keep the agreement.
             flagged = sheet.model_copy(update={"cancel_requested": True})

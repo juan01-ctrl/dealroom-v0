@@ -24,6 +24,7 @@ DealStatus = Literal["clarifying", "quoted", "awaiting_review", "declined", "wit
 # saves these on their own and lays them over the sheet for the next turn. A flag that only
 # lives on the sheet is lost on exactly those turns: add new ones here.
 TURN_FLAGS = (
+    "paused",
     "pending_conditions",
     "reply_language",
     "last_asked",
@@ -49,6 +50,7 @@ def with_turn_flags(sheet: dict[str, Any], flags: dict[str, Any]) -> dict[str, A
 # Keys that are written only when they hold a value, so the stored JSON (and the
 # deal.updated frame the browser reads) keeps the shape it had before typing.
 OPTIONAL_KEYS = (
+    "paused",
     "status",
     "brief_notes",
     "pending_format",
@@ -255,6 +257,7 @@ class DealSheet(BaseModel):
     # In an amendment: the amount of the agreement being changed, to compare new totals with.
     agreed_amount: str | None = None
     # In an amendment: the brand asked to cancel the agreement itself, which only the creator can do.
+    paused: bool | None = None
     cancel_requested: bool | None = None
     reschedule_after: date | None = None
     # The proposal the creator rejected (package and amount). That proposal is retired, not the
