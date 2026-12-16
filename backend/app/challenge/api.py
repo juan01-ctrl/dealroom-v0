@@ -289,13 +289,8 @@ def create_app(store: ChatStore, *, require_auth: bool = False, oidc: dict | Non
         request: Request, payload: NewChat, idempotency_key: str = Header(min_length=1, max_length=128)
     ):
         principal = getattr(request.state, "principal", None)
-        return await store.start(
-            payload.creator_id,
-            payload.brand_name,
-            payload.message,
-            idempotency_key,
-            brand_principal_id=principal.id if principal else None,
-        )
+        owner = {"brand_principal_id": principal.id} if principal else {}
+        return await store.start(payload.creator_id, payload.brand_name, payload.message, idempotency_key, **owner)
 
     @app.get(
         "/conversations/{conversation_id}", response_model=Snapshot, response_model_exclude_unset=True
