@@ -356,7 +356,11 @@ class TurnGraph:
         hint = None
         if reading is not None and reading.category and reading.category_quote:
             code = reading.category if reading.category in get_args(CategoryCode) else "other"
-            hint = CategoryHint(category=code, span=reading.category_quote[:80])
+            hint = CategoryHint(
+                category=code,
+                span=reading.category_quote[:80],
+                restricted=reading.category == "restricted",
+            )
         interpretation = Interpretation(language=language, intent=intent, category_hint=hint)
         failed = not read_ok(returned)
         return {

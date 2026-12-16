@@ -225,6 +225,9 @@ class CategoryHint(BaseModel):
     model_config = ConfigDict(extra="forbid")
     category: CategoryCode
     span: str = Field(min_length=1, max_length=80)
+    # The model read an age-restricted or regulated product, or one described so as to hide what
+    # it is ("a 'wellness device' you inhale"): the creator decides on it, never a quote.
+    restricted: bool = False
 
 
 def grounded_category_hint(source, hint):

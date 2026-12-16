@@ -216,3 +216,29 @@ def test_a_lookup_that_breaks_never_breaks_the_turn(conversation):
         answerer=answerer,
     )
     assert "noted your question" in reply, reply
+
+
+TOMAS = next(c for c in json.loads(CREATORS.read_text()) if c["id"] == "tomas")
+
+
+def test_a_cited_profile_fact_answers_a_question_in_other_words():
+    # "Does Tomás do Twitch mentions?" cites his formats without the word "format" in it; the
+    # answer was dropped and the question noted for him instead (live, 2026-12-16).
+    asked = "does Tomás do Twitch mentions?"
+    called = lookups(TOMAS, "en")
+    kept = verified_answers(
+        answers((asked, ["formats"])), [asked], called, first_name="Tomás", language="en", subject="he"
+    )
+    assert len(kept) == 1
+    assert kept[0][1].startswith("He offers ") and "Twitch mention" in kept[0][1], kept
+
+
+def test_a_standing_term_does_not_answer_a_request_to_change_it():
+    # "Can you do net 90?" is a negotiation: her payment term is not the answer to it.
+    asked = "Can you do net 90 instead?"
+    assert keep([(asked, ["terms.payment"])], questions=[asked]) == []
+
+
+def test_a_follower_count_does_not_answer_an_engagement_question():
+    asked = "What's her engagement rate on TikTok?"
+    assert keep([(asked, ["followers.TikTok"])], questions=[asked]) == []
