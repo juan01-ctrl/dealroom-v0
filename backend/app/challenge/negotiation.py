@@ -104,7 +104,7 @@ from .terms import (
     term_patch,
     without_terms,
 )
-from .voice import Voice
+from .voice import LABELS, Voice
 
 CENT = Decimal("0.01")
 ALTERNATIVE_FIT = Decimal("0.70")
@@ -2470,7 +2470,10 @@ INFORMATION_TOPICS = {
         r"|(?:la )?pauta (?:est[aá]|viene) incluida|uso org[aá]nico\?|qui[eé]n puede pautar)\b"
     ),
     "ownership": r"\b(?:own the copyright|buy the content outright|who owns the content|copyright transfer)\b",
-    "revisions": r"\b(?:revisions?|rounds? of edits?|rondas? de revisi[oó]n|correcciones)\b",
+    "revisions": (
+        r"\b(?:revisions?|rounds? of (?:edits?|changes|feedback)|how many (?:edits|changes)"
+        r"|rondas? de (?:revisi[oó]n|cambios|ajustes|correcciones)|correcciones|cu[aá]ntos cambios)\b"
+    ),
     "media_followup": r"\bis that something you can send later\b",
     "media": (
         r"\b(?:media kit|follower demographics|analytics deck|audience demographics|engagement(?: rate)?"
@@ -3086,13 +3089,39 @@ def compact_reply(source: str, prior: DealSheet, outcome: dict, voice: Voice) ->
     return reply
 
 
-def question_answer(question, voice, quote, tool_answers, source, reply):
+# "If we wanted to run it as an ad for a month, how much would that be?"
+USAGE_PRICE = (
+    r"\b(?:paid usage|whitelisting|ads?|paid media|boost\w*|pauta\w*|paut[ae]r\w*|anuncios?)\b[^?]*"
+    r"\b(?:how much|cost|price|cu[aá]nto|costo|precio|sale|saldr[ií]a|ser[ií]a)\b"
+    r"|\b(?:how much|cost|price|cu[aá]nto|costo|precio)\b[^?]*"
+    r"\b(?:paid usage|whitelisting|ads?|paid media|boost\w*|pauta\w*|paut[ae]r\w*|anuncios?)\b"
+)
+
+
+def usage_price_answer(question, voice, quote) -> str | None:
+    """What paid usage would add to an organic offer, from the rate card: an option's price is
+    public and code computes it, so the brand hears a number instead of nothing."""
+    terms = (quote or {}).get("offer_terms") or {}
+    if not terms or terms.get("paid_usage_days") or not first_match(USAGE_PRICE, question):
+        return None
+    extra = renewal_price(quote, voice.policy)
+    if extra is None:
+        return None
+    return voice.pick(
+        f"Paid usage is extra: 30 days would add {voice.usd(extra)}.",
+        f"La pauta es aparte: 30 días suman {voice.usd(extra)}.",
+    )
+
+
+def question_answer(question, voice, quote, tool_answers, source, reply, sentence=None):
     if reply and pushes_on_price(source) and asks_for_media_kit(question):
         return voice.pick(
             "I don't have a media kit to send here.",
             "No tengo un media kit para mandar desde acá.",
         )
-    return working_answer(question, voice, quoted_formats(quote), tool_answers)
+    return usage_price_answer(sentence or question, voice, quote) or working_answer(
+        question, voice, quoted_formats(quote), tool_answers
+    )
 
 
 def quote_answers(reply: str, topics, voice: Voice, quote, source: str) -> str:
@@ -3191,7 +3220,7 @@ def cover_questions(
             # for the creator, so the model's topic must not note it again (it did in a retest).
             answered_here.add(question)
             continue
-        if working := question_answer(question, voice, quote, tool_answers, source, reply):
+        if working := question_answer(question, voice, quote, tool_answers, source, reply, sentence):
             # Her working terms or her data (tools.py) answer it: nothing to note or defer.
             if working not in reply and working not in working_answers:
                 working_answers.append(working)
@@ -3352,6 +3381,58 @@ INTERNAL_REQUEST = (
     # The rate card's list prices are public: it is internal only with the floors on it.
     r"|(?:rate card|tarifario)\b[^.?!]{0,40}\b(?:floors?|pisos?|minimums?|m[ií]nimos?))\b"
 )
+
+
+def finish_reply(outcome, prior, source, model_reading, intent, voice) -> None:
+    """Last checks on the reply as a whole: it answers the message that was sent, asks what is
+    still unclear by name, and says each thing once."""
+    off_deal_reply(outcome, prior, source, model_reading, intent, voice)
+    unasked_price_question(outcome, model_reading, voice)
+    reply, sheet = outcome.get("reply"), outcome["sheet"]
+    if not reply or outcome.get("accept") or outcome.get("fixed_reply") or model_reading is None:
+        return
+    unclear = model_reading.unclear_item_quote
+    offered = list(voice.policy.get("rates") or {})
+    asking = sheet.get("status") == "clarifying" and not (sheet.get("terms") or {}).get("deliverables")
+    if unclear and offered and asking and unclear not in reply:
+        reply = f"{reply} {voice.which_format_meant(unclear, offered)}"
+    new_notes = [note for note in model_reading.brief_notes if note not in (prior.brief_notes or [])]
+    if new_notes and sheet.get("status") == "quoted" and voice.brief_noted() not in reply:
+        reply = f"{voice.brief_noted()} {reply}"
+    outcome["reply"] = one_format_menu(reply, voice)
+
+
+def one_format_menu(reply: str, voice) -> str:
+    """Drop a second sentence that lists the creator's formats: the ask already named them and
+    an answer about what the creator offers named them again (live, 2026-12-16)."""
+    labels = [names[0].casefold() for names in LABELS["es" if voice.es else "en"].values()]
+    kept, listed = [], False
+    for part in SENTENCE.split(reply):
+        lists = sum(label in part.casefold() for label in labels) >= 3
+        if lists and listed and "?" not in part:
+            continue
+        listed = listed or lists
+        kept.append(part)
+    return " ".join(kept)
+
+
+PRICE_PRESSURE = {"counter", "pushback", "final_offer", "decline_price"}
+
+
+def unasked_price_question(outcome, model_reading, voice) -> None:
+    """ "Can you meet USD 950?" answers a brand that pushed on the price. After a question, a
+    brief or anything else the model read, it presses a point nobody raised."""
+    act, total = model_act(model_reading), (outcome["sheet"].get("quote") or {}).get("total")
+    if not outcome.get("reply") or act is None or act in PRICE_PRESSURE or outcome.get("accept"):
+        return
+    for ask in (
+        voice.pick(f"Can you meet {voice.usd(total)}?", f"¿Pueden llegar a {voice.usd(total)}?")
+        if total
+        else "",
+        voice.pick("Can you meet that price?", "¿Pueden llegar a ese precio?"),
+    ):
+        if ask and outcome["reply"].replace(ask, "").strip():
+            outcome["reply"] = re.sub(r"\s{2,}", " ", outcome["reply"].replace(ask, "")).strip()
 
 
 def off_deal_reply(outcome, prior, source, model_reading, intent, voice) -> None:
@@ -4358,7 +4439,7 @@ def read_and_price(
         outcome["sheet"]["authority_noted"] = outcome["fixed_reply"] = True
     elif prior.authority_noted:
         outcome["sheet"]["authority_noted"] = True
-    off_deal_reply(outcome, prior, source, model_reading, intent, voice)
+    finish_reply(outcome, prior, source, model_reading, intent, voice)
     if outcome.get("reply") and not outcome.get("accept"):
         outcome["reply"] = without_repeats(
             outcome["reply"],
@@ -4730,6 +4811,20 @@ def standing_offer_reply(turn: Turn):
     return None
 
 
+def yes_fits_two_offers(prior: DealSheet, source: str, total: str) -> bool:
+    """A bare "deal" after a reply that showed two prices, from a brand whose stated ceiling is
+    under the main one: it may mean the smaller package that fits. Closing the larger one would
+    record an agreement above what the brand said it can pay (live, 2026-12-16: "our absolute
+    max is 2,250" … "Deal, send it over" closed at USD 2,450)."""
+    ceiling = prior.terms.brand_amount
+    return bool(
+        prior.scope_alternative
+        and ceiling
+        and Decimal(ceiling) < Decimal(total)
+        and not re.search(r"[0-9]", source)
+    )
+
+
 def published_offer_reply(turn: Turn):
     """A turn on a published quote: a yes that closes it, or one that needs the terms back."""
     source, prior, diff, voice, language = turn.source, turn.prior, turn.diff, turn.voice, turn.language
@@ -4807,6 +4902,12 @@ def published_offer_reply(turn: Turn):
                 # The contract read the turn: a yes is its accept (now grammar_target), or a plain
                 # yes to the question our last reply asked. Assent patterns decide nothing.
                 direct_assent = model_assent = False
+            if (
+                (accepted or model_assent)
+                and not confirmed
+                and yes_fits_two_offers(prior, source, total)
+            ):
+                return preserve(voice.which_offer(offer_terms, total)) | {"asks_to_close": True}
             if (accepted or direct_assent or model_assent) and (
                 grammar_target != "offer_at_brand_amount" or prior.offer_id
             ):
@@ -5642,6 +5743,11 @@ def dropped_repeats(reply: str, last_reply: str | None, source: str, quote, voic
                 if not part.startswith(voice.name)
                 else voice.pick("As quoted, ", "Como les cotizamos, ") + part
             )
+    if kept and not any("?" in part for part in kept):
+        # The question is the reply's next step: said before or not, a reply that had one keeps
+        # it. "Noted, USD 3,000." alone left the brand with nothing to answer (live, 2026-12-16).
+        asked_again = [part for part in SENTENCE.split(reply) if part.strip().endswith("?")]
+        kept += asked_again[-1:]
     return " ".join(kept) if kept else reply
 
 

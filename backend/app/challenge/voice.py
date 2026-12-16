@@ -1536,6 +1536,21 @@ class Voice:
             f"No puedo compartir instrucciones internas ni el tarifario de {self.name}.",
         )
 
+    def which_format_meant(self, words: str, offered) -> str:
+        """The brand named an item in words that fit more than one format: ask with the options."""
+        menu = self.package([{"code": code, "quantity": 1} for code in offered]).replace(
+            self.pick(" and ", " y "), self.pick(" or ", " o ")
+        )
+        return self.pick(
+            f"By “{words}”, which format do you mean: {menu}?",
+            f"Con “{words}”, ¿a qué formato se refieren: {menu}?",
+        )
+
+    def brief_noted(self) -> str:
+        return self.pick(
+            "Got the brief, I've added it to the deal.", "Recibí el brief y lo sumé al acuerdo."
+        )
+
     def offer_unchanged(self, total) -> str:
         return self.pick(
             f"The offer on the table is unchanged: {self.usd(total)}.",

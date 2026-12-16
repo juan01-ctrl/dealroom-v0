@@ -368,3 +368,191 @@ def test_a_note_that_names_a_limit_is_never_quoted_to_the_brand():
     assert creator_condition("Don't go below 1,400") is None
     assert creator_condition("Tell them my minimum is higher than that") is None
     assert creator_condition("Pediles que lo pasen a marzo") == "lo pasen a marzo"
+
+
+# --- Every reply has a next step and answers what was asked (C2, C3, C6, C7) ---------------
+
+
+def talk(profile, *turns, language="en"):
+    """Each turn is (message, raw reading or None, extra negotiate kwargs). Returns the outcomes."""
+    from datetime import UTC, datetime
+
+    from app.challenge import negotiation
+    from app.challenge.reader import ModelReading
+
+    now = datetime(2026, 12, 16, tzinfo=UTC)
+    outcomes, sheet, last = [], None, None
+    for number, (message, reading, *extra) in enumerate(turns, 1):
+        model = ModelReading(full_package=True, **reading) if reading is not None else None
+        outcome = negotiation.negotiate(
+            message, number, PROFILES[profile], now, previous=sheet, language=language,
+            model_reading=model, last_reply=last, **(extra[0] if extra else {}),
+        )  # fmt: skip
+        outcomes.append(outcome)
+        sheet, last = outcome["sheet"], outcome["reply"]
+    return outcomes
+
+
+NEXO = (
+    "Hey Tomás! Nexo Gaming here, we make gaming chairs. We'd love to work together, maybe a "
+    "video or a few shorts, sometime in Q1. Budget is flexible. What would you suggest?"
+)
+VIDEO_THING = {
+    "act": "counter",
+    "brand_amount": "3000.00",
+    "brand_amount_kind": "offer",
+    "brand_amount_quote": "around 3k",
+    "dropped": ["package"],
+}
+
+
+def test_a_reply_never_ends_without_its_question():
+    """C6: the ask was dropped as a repeat and the whole reply was "Noted, USD 3,000." """
+    _, second = talk("tomas", (NEXO, None), ("Let's go with the video thing, around 3k.", VIDEO_THING))
+    assert second["reply"].startswith("Noted, USD 3,000.") and second["reply"].endswith("?")
+
+
+def test_an_item_named_in_unclear_words_is_asked_about_by_name():
+    reading = VIDEO_THING | {"unclear_item_quote": "the video thing"}
+    _, second = talk("tomas", (NEXO, None), ("Let's go with the video thing, around 3k.", reading))
+    assert "By “the video thing”, which format do you mean" in second["reply"]
+    assert "a YouTube integration" in second["reply"] and "a dedicated YouTube video" in second["reply"]
+
+
+def test_the_unclear_item_is_kept_from_the_models_reading():
+    reading = read(
+        {
+            "act": "counter",
+            "package": {
+                "quote": "Let's go with the video thing",
+                "items": [
+                    {"format": "youtube_dedicated_video", "quantity": 1, "quote": "the video thing"}
+                ],
+            },
+        },
+        "Let's go with the video thing, around 3k.",
+        TOMAS,
+    )
+    assert reading.deliverables is None and reading.unclear_item_quote == "the video thing"
+
+
+BRIEF_PASTED = (
+    "Great, here's our brief: hook 'what I drink after a 10k', CTA code LUCIA15. "
+    "Let us know if anything's missing!"
+)
+
+
+def test_a_brief_is_acknowledged_and_gets_no_price_question():
+    """C3: the brief got "The special price stays at USD 950. Can you meet USD 950?" """
+    notes = ["Hook: 'what I drink after a 10k'", "CTA: code LUCIA15"]
+    _, second = talk(
+        "lucia",
+        (HYDRA, None),
+        (BRIEF_PASTED, {"act": "other", "brief_notes": notes}),
+    )
+    assert second["reply"].startswith("Got the brief")
+    assert "Can you meet" not in second["reply"]
+    assert second["sheet"]["quote"]["total"] == "950.00"
+
+
+def test_a_push_on_the_price_still_gets_the_price_question():
+    _, second = talk(
+        "lucia", (HYDRA, None), ("Hmm, that's still more than we planned.", {"act": "pushback"})
+    )
+    assert "USD 950" in second["reply"]
+
+
+CASA = (
+    "Hola Lu! Somos Casa Brasa, hacemos velas de soja artesanales. Nos encantaría un reel para "
+    "San Valentín, en español, que salga el 12 de febrero de 2027. Orgánico, sin exclusividad, "
+    "pago a 30 días. Tenemos 1.100 USD."
+)
+CANDLES = {"act": "other", "category": "other", "category_quote": "hacemos velas de soja artesanales"}
+THREE_QUESTIONS = [
+    "¿cuántas rondas de cambios incluye?",
+    "¿Y lo podría grabar al aire libre?",
+    "si lo quisiéramos pautar un mes, ¿cuánto sería?",
+]
+
+
+ASKED_THREE = (
+    "Genial! Dos preguntas: ¿cuántas rondas de cambios incluye? ¿Y lo podría grabar al "
+    "aire libre? Ah, y si lo quisiéramos pautar un mes, ¿cuánto sería?"
+)
+
+
+def test_three_questions_get_three_answers():
+    """C7: the rounds of changes were "noted for Lucía" though her terms state them, and the
+    price of a month of ads was not answered at all."""
+    _, second = talk(
+        "lucia",
+        (CASA, CANDLES),
+        (
+            ASKED_THREE,
+            {
+                "act": "question",
+                "question_quotes": THREE_QUESTIONS,
+                "question_topics": ["deal_terms", "other", "deal_terms"],
+                "open_questions": [THREE_QUESTIONS[1]],
+            },
+        ),
+        language="es",
+    )
+    reply = second["reply"]
+    assert "Incluye una ronda de cambios sobre el guion" in reply, reply
+    assert "al aire libre" in reply
+    assert "La pauta es aparte: 30 días suman USD 360." in reply
+    assert "Dejé anotada" not in reply and "¿Pueden llegar" not in reply
+
+
+PEAKFORM = (
+    "Hi Lucía! Peakform Activewear here, we make training apparel. For our spring drop we'd like "
+    "one Instagram Reel, a set of 3 Instagram Stories and one TikTok, all in English, going live "
+    "March 5, 2027. Organic only, no exclusivity, net 30. Our budget for the whole package is USD 2,000."
+)
+
+
+def test_a_bare_deal_does_not_close_above_the_brands_stated_ceiling():
+    """C2: "our absolute max is 2,250", then "Deal, send it over" closed at USD 2,450 while a
+    USD 1,995 package that fit was also on the table."""
+    *_, third, fourth = talk(
+        "lucia",
+        (PEAKFORM, None),
+        ("Hmm, that's well above what we planned. If you can do 2,100 for all three we have a deal today.", None),
+        (
+            "Ok, honestly our absolute max is 2,250. If that works we sign today, otherwise we'll have to pass.",
+            {
+                "act": "final_offer",
+                "brand_amount": "2250.00",
+                "brand_amount_kind": "offer",
+                "brand_amount_quote": "our absolute max is 2,250",
+            },
+        ),
+        ("Deal, send it over 🙌", {"act": "accept", "accept_target": "current_offer"}),
+    )  # fmt: skip
+    assert third["sheet"]["quote"]["total"] == "2450.00" and third["sheet"]["scope_alternative"]
+    assert not fourth.get("accept")
+    assert "the offer on the table is" in fourth["reply"] and "USD 2,450" in fourth["reply"]
+
+
+def test_a_deal_with_no_ceiling_under_the_offer_still_closes():
+    _, second = talk(
+        "lucia",
+        (HYDRA, None),
+        ("Deal, send it over 🙌", {"act": "accept", "accept_target": "current_offer"}),
+    )
+    assert second.get("accept")
+
+
+def test_the_formats_are_listed_once():
+    from app.challenge.negotiation import one_format_menu
+    from app.challenge.voice import Voice
+
+    reply = (
+        "Could you confirm which deliverables you need? Tomás's formats are a YouTube Short, a "
+        "Twitch mention, a YouTube integration or a dedicated YouTube video. He offers YouTube "
+        "Short, Twitch mention, YouTube integration and dedicated YouTube video. His content is "
+        "Tech & gaming."
+    )
+    once = one_format_menu(reply, Voice(PROFILES["tomas"], "en"))
+    assert "He offers" not in once and "Tomás's formats are" in once and "Tech & gaming" in once

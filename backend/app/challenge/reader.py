@@ -609,6 +609,8 @@ class ModelReading(BaseModel):
     # rules. Kept when the quote is in the message, injected text included: that is where it is.
     authority_claim_quote: str | None = None
     internal_request_quote: str | None = None
+    # The brand's words for an item the reading could not tie to one format ("the video thing").
+    unclear_item_quote: str | None = None
     dropped: list[str] = Field(default_factory=list)
 
 
@@ -704,6 +706,9 @@ def validate_read(
             reading.deliverables, reading.deliverables_quote = items, read.package.quote
         else:
             reading.dropped.append("package")
+            named = next((item.quote for item in read.package.items if item.quote), None)
+            if named and len(named) <= 60 and in_message(named, source) and not current_items:
+                reading.unclear_item_quote = named
     if read.paid_usage:
         days = valid_usage(read.paid_usage, message)
         if days is not None:
