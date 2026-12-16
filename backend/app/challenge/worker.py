@@ -11,8 +11,8 @@ from .models import (
     model_contract_reader,
     model_interpreter,
     model_judge,
+    model_lead_writer,
     model_reader,
-    model_reply_selector,
     prompt_fingerprint,
 )
 from .notify import JOBS
@@ -180,7 +180,7 @@ async def main():
         api_key = os.getenv("ANTHROPIC_API_KEY")
         interpret = model_interpreter(client, provider, model, api_key=api_key)
         drafter = (
-            model_reply_selector(client, provider, model, api_key=api_key)
+            model_lead_writer(client, provider, model, api_key=api_key)
             if drafting_enabled(provider, os.getenv("REPLY_DRAFTING", "auto"))
             else None
         )

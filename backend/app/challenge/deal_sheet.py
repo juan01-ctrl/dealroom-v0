@@ -67,6 +67,7 @@ OPTIONAL_KEYS = (
     "final_countered",
     "firm_counter_key",
     "pushed_back",
+    "best_offers",
     "payment_countered",
     "noted_questions",
     "pending_question",
@@ -238,6 +239,9 @@ class DealSheet(BaseModel):
     firm_counter_key: str | None = None
     # The brand's push on our price ("can you do better?") already earned its one step.
     pushed_back: bool | None = None
+    # The lowest total we published for each package (by ``offer_key_of``): a brand that comes
+    # back to a package never pays more than it was already offered for it.
+    best_offers: dict[str, str] | None = None
     # The quote stated the creator's payment term instead of the longer one the brand asked for.
     payment_countered: bool | None = None
     # The question the last reply asked the brand to answer with a yes, and what the yes settles

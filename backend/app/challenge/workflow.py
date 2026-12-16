@@ -111,6 +111,25 @@ def fallback_language(state) -> str:
     )
 
 
+def turn_language(state, raw: dict | None = None) -> str:
+    """The language this turn is answered in, from what is known when it is asked.
+
+    A message clearly in one language wins; then the grammar's reading of a follow-up (the
+    conversation keeps its language), then the model's reading, then the conversation. Every
+    step of the read uses this, so none depends on a field a later step writes: the question
+    lookup once read ``state["interpretation"]`` before the read had set it, and every first
+    message Claude read as asking something failed with a KeyError.
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    latest = latest_brand_text(state)
+    return (
+        clear_language(latest)
+        or parser_language(state)
+        or (raw.get("language") if raw.get("language") in {"en", "es"} else None)
+        or fallback_language(state)
+    )
+
+
 class IncompleteReply(ValueError):
     """Claude stopped before finishing its answer (``max_tokens``) or declined it (``refusal``)."""
 
@@ -330,15 +349,7 @@ class TurnGraph:
         latest = latest_brand_text(state)
         reading, seconds, returned = await self.model_read(state, policy, latest)
         raw = returned.get("raw") if isinstance(returned.get("raw"), dict) else {}
-        model_language = raw.get("language") if raw.get("language") in {"en", "es"} else None
-        # A message clearly in one language wins; then the grammar's reading of a follow-up
-        # (the conversation keeps its language), then the model, then the conversation.
-        language = (
-            clear_language(latest)
-            or parser_language(state)
-            or model_language
-            or fallback_language(state)
-        )
+        language = turn_language(state, raw)
         intent = (
             raw.get("intent") if raw.get("intent") in {"business", "spam", "nonsense"} else "business"
         )
@@ -406,7 +417,7 @@ class TurnGraph:
         returned = {"raw": raw}
         if reading is not None and reading.open_questions:
             reading.answers, returned["answers"] = await self.tool_answers(
-                state, policy, reading.open_questions, started
+                state, policy, reading.open_questions, started, turn_language(state, raw)
             )
             # Kept with the raw read: a reading rebuilt from it later (prepare) keeps them.
             returned["tool_answers"] = [list(pair) for pair in reading.answers]
@@ -415,7 +426,7 @@ class TurnGraph:
             returned["error"] = "InvalidRead"
         return reading, perf_counter() - started, returned
 
-    async def tool_answers(self, state, policy, questions, started):
+    async def tool_answers(self, state, policy, questions, started, language):
         """Claude's answers to the brand's questions from read-only lookups, checked by code.
 
         Only with Claude (``reader.answerer``) and only when the turn has time left. Any failure
@@ -431,7 +442,7 @@ class TurnGraph:
         if answerer is None or remaining < 5:
             return [], None
         previous = state.get("previous_deal") or {}
-        language = previous.get("reply_language") or state["interpretation"].get("language") or "en"
+        language = previous.get("reply_language") or language
         try:
             async with asyncio.timeout(min(INFERENCE_TIMEOUT_SECONDS, remaining)):
                 answers = await answerer(

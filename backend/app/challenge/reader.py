@@ -27,7 +27,7 @@ from .grammar.categories import CategoryCode
 from .grammar.clauses import confirmation_spans, hypothetical_spans, inside, reported
 from .grammar.common import current_message_text, first_match
 from .grammar.deliverables import LINE_PATTERNS
-from .grammar.intent import CONDITIONAL, FORGED_APPROVAL
+from .grammar.intent import CONDITIONAL, FORGED_APPROVAL, leaves_in_words
 from .grammar.money import injected_spans
 from .grammar.numbers import in_days
 from .languages import SUPPORTED_LANGUAGES, language_code, named_languages
@@ -49,7 +49,9 @@ Act = Literal[
     "other",
 ]
 AcceptTarget = Literal["current_offer", "earlier_offer", "alternative", "unclear"]
-QuestionTopic = Literal["price", "deal_terms", "rights_after_usage", "creator", "process", "other"]
+QuestionTopic = Literal[
+    "price", "offer_terms", "deal_terms", "rights_after_usage", "creator", "process", "other"
+]
 
 
 class ReadItem(BaseModel):
@@ -485,6 +487,12 @@ class ModelReading(BaseModel):
     # The brand's own words for each question the model read as asking a price: the reply
     # answers those with prices, whatever the wording ("what would she run us?").
     price_quotes: list[str] = Field(default_factory=list)
+    # The brand's own words for each question about what the standing offer already covers
+    # (usage, paid ads, exclusivity, payment): code answers those from the quote, whatever the
+    # wording or the typos ("oes that include usage?").
+    offer_quotes: list[str] = Field(default_factory=list)
+    # Every question the model read in the message, whatever its topic.
+    question_quotes: list[str] = Field(default_factory=list)
     # Questions about the creator, the process or anything else, in the brand's words: Claude may
     # answer them from read-only lookups (tools.py); ``answers`` holds the ones code verified.
     open_questions: list[str] = Field(default_factory=list)
@@ -531,7 +539,13 @@ def validate_read(
         read = TurnRead.model_validate(raw)
     except ValidationError:
         return None
-    reading = ModelReading(act=read.act, accept_target=read.accept_target)
+    act = read.act
+    if act == "decline_price" and not leaves_in_words(message):
+        # Leaving costs the brand the concession and gets it the goodbye, so, like ending a deal,
+        # it needs the brand's own words. "hat's too high for us." read as decline_price is a
+        # push on the price (live replay: the concession step was lost).
+        act = "pushback"
+    reading = ModelReading(act=act, accept_target=read.accept_target)
     if read.package:
         conditional = first_match(
             CONDITIONAL, clause_of(read.package.quote, message) if trusted else message
@@ -606,6 +620,8 @@ def validate_read(
     ]
     reading.question_topics = [question.topic for question in asked]
     reading.price_quotes = [question.quote for question in asked if question.topic == "price"]
+    reading.offer_quotes = [question.quote for question in asked if question.topic == "offer_terms"]
+    reading.question_quotes = [question.quote for question in asked]
     reading.open_questions = [
         question.quote for question in asked if question.topic in {"creator", "process", "other"}
     ]
@@ -981,8 +997,14 @@ def merge_package(
         swapped_out = current.keys() - {item["code"] for item in patch["deliverables"][0]}
         proposed = {code: item for code, item in proposed.items() if code not in swapped_out}
     new_format = bool(proposed.keys() - current.keys())
+    # Claude lists the whole package after the message, but an item it leaves out is dropped only
+    # when the message speaks about the package: "we'd love her at our launch event" said nothing
+    # about the Stories, and a full listing that forgot them cut the scope (live replay).
+    names_package = any(
+        re.search(rf"\b(?:{pattern})\b", quote, re.IGNORECASE) for pattern in LINE_PATTERNS.values()
+    )
     replaces = (
-        model.full_package
+        (model.full_package and names_package)
         or not current
         or bool(first_match(EXCLUSIVE, quote))
         or (new_format and bool(first_match(SWAP, quote)))

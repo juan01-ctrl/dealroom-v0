@@ -1,4 +1,6 @@
+import hashlib
 import itertools
+import json
 import re
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
@@ -149,6 +151,42 @@ def package(terms: dict | None) -> dict:
     return {key: value for key, value in (terms or {}).items() if key != "brand_amount"}
 
 
+def capped_by_best_offer(sheet, previous, offered, amount: Decimal, blocked) -> Decimal:
+    """A package the brand comes back to costs at most what it was already offered for.
+
+    The Reel and the Stories were offered at 1,575; the brand took just the Reel, then asked for
+    both again and got 1,650 (live replay). The step that lower price carried was already given,
+    so coming back earns no new one. Staying on the same package is not coming back: there the
+    published price and the brand's own number already rule (§6).
+    """
+    sheet.best_offers = best_offers(previous) or None
+    key = offer_key_of(offered.model_dump(mode="json"))
+    best = (sheet.best_offers or {}).get(key)
+    last = offer_key_of(previous.quote.get("offer_terms")) if previous.quote else None
+    if best and Decimal(best) < amount and key != last and not blocked:
+        sheet.pushed_back = True
+        return Decimal(best)
+    return amount
+
+
+def offer_key_of(terms: dict | None) -> str:
+    """A short, stable key for a package, for the prices already offered for it."""
+    return hashlib.sha256(json.dumps(package(terms), sort_keys=True, default=str).encode()).hexdigest()[
+        :16
+    ]
+
+
+def best_offers(previous: DealSheet) -> dict[str, str]:
+    """The lowest total published for each package so far, the last published quote included."""
+    best = dict(previous.best_offers or {})
+    if previous.status == "quoted" and previous.quote and previous.quote.get("offer_terms"):
+        key = offer_key_of(previous.quote["offer_terms"])
+        total = previous.quote["total"]
+        if key not in best or Decimal(total) < Decimal(best[key]):
+            best[key] = total
+    return best
+
+
 USAGE_FIELDS = ("paid_usage_days", "usage_territory", "usage_channel", "usage_deliverables")
 
 
@@ -187,17 +225,20 @@ PRICE_REQUEST = re.compile(
 )
 
 
+def quoted_in(text: str, quotes=()) -> bool:
+    """One of the model's quotes is this text, or inside it, punctuation and case aside."""
+    words = re.sub(r"[\s¿?¡!.,]+", " ", text).strip().casefold()
+    return bool(words) and any(
+        (quote := re.sub(r"[\s¿?¡!.,]+", " ", raw).strip().casefold())
+        and (quote in words or words in quote)
+        for raw in quotes
+    )
+
+
 def asks_price(text: str, price_quotes=()) -> bool:
     """The text asks what something costs. The model's reading decides ("what would a
     partnership with her run us?"); the pattern backs it up when no model read the turn."""
-    if PRICE_REQUEST.search(text):
-        return True
-    words = re.sub(r"[\s¿?¡!.,]+", " ", text).strip().casefold()
-    return any(
-        (quote := re.sub(r"[\s¿?¡!.,]+", " ", raw).strip().casefold())
-        and (quote in words or words in quote)
-        for raw in price_quotes
-    )
+    return bool(PRICE_REQUEST.search(text)) or quoted_in(text, price_quotes)
 
 
 def money(number: Decimal) -> str:
@@ -343,6 +384,7 @@ def brand_sheet(sheet: dict | None) -> dict | None:
     view.pop("final_countered", None)
     view.pop("firm_counter_key", None)
     view.pop("pushed_back", None)
+    view.pop("best_offers", None)
     view.pop("payment_countered", None)
     view.pop("pending_question", None)
     view.pop("pending_conditions", None)
@@ -2301,6 +2343,7 @@ def price(
     ):
         amount = held_price(sheet, previous, stage, priced_total)
 
+    amount = capped_by_best_offer(sheet, previous, offered, amount, scope_request or reasons)
     # Publish discounts as a single adjustment against the rate-card breakdown.
     quote = list_quote
     if amount < list_total:
@@ -2417,8 +2460,14 @@ INFORMATION_EDIT = (
 )
 
 
-def information_topic(source: str) -> str | None:
-    """Identify a question that leaves the brief and the negotiation state intact."""
+def information_topic(source: str, offer_quotes=()) -> str | None:
+    """Identify a question that leaves the brief and the negotiation state intact.
+
+    ``offer_quotes`` are the questions the model read as asking what the standing offer
+    covers. They name the topic when no pattern does ("oes that include usage?"), so a typo or a
+    paraphrase still gets the answer; the answer itself comes from the quote, and every check
+    below (a change, a withdrawal, a term stated alongside) still sends the turn to pricing.
+    """
     source = current_message_text(source).replace("’", "'")
     if first_match(INFORMATION_EDIT, source) or is_withdrawal(source) or is_refusal(source):
         return None
@@ -2431,6 +2480,10 @@ def information_topic(source: str) -> str | None:
         ),
         None,
     )
+    if not topic and any(
+        quoted_in(question, offer_quotes) for question, _ in question_sentences(source)
+    ):
+        topic = "rights"
     if not topic and questions and inclusion_request(source):
         topic = "inclusion"
     if not topic and (is_recap_question(source) or first_match(INFORMATION_RECAP, source)):
@@ -2773,6 +2826,8 @@ LOWEST_PRICE = (
 )
 # Topics whose answer is "I don't have that; noted for the creator": the question is recorded.
 NOTED_TOPICS = {"media", "media_followup", "revisions"}
+# Answered from the quote alone, so they hold whatever else the turn does.
+QUOTE_TOPICS = {"rights", "rights_account", "rights_duration", "breakdown"}
 
 
 def renewal_price(quote: dict | None, policy: dict) -> Decimal | None:
@@ -2944,10 +2999,14 @@ def priced(question: str, answers):
 def model_questions(model_reading) -> dict:
     """What the model read the brand as asking, for ``cover_questions``."""
     if not model_reading:
-        return {"model_topics": (), "price_quotes": (), "tool_answers": ()}
+        return {"model_topics": (), "price_quotes": (), "offer_quotes": (), "tool_answers": ()}
     return {
+        # Claude read the whole turn: a sentence it did not read as a question is not one to
+        # note for the creator ("Is there really no wiggle room at all?" is the push itself).
+        "read_questions": model_reading.question_quotes if model_reading.full_package else None,
         "model_topics": model_reading.question_topics,
         "price_quotes": model_reading.price_quotes,
+        "offer_quotes": model_reading.offer_quotes,
         "tool_answers": model_reading.answers,
     }
 
@@ -2991,6 +3050,45 @@ def question_answer(question, voice, quote, tool_answers, source, reply):
     return working_answer(question, voice, quoted_formats(quote), tool_answers)
 
 
+def quote_answers(reply: str, topics, voice: Voice, quote, source: str) -> str:
+    """Answer each question about what the offer covers from the quote, once."""
+    for topic in dict.fromkeys(topics):
+        answer = information_reply(topic, voice, quote, source)
+        if answer not in reply:
+            reply = before_closing(reply, answer, voice) if reply else answer
+    return reply
+
+
+def rights_answers(
+    reply: str, voice: Voice, quote, after_license: bool, repost: bool, declined: bool
+) -> str:
+    """What happens to the content after the license, and whether it can be reposted."""
+    if after_license:
+        # A decline still answers the question, but offers no renewal (R08).
+        answer = (
+            voice.after_license(renewable=False)
+            if declined
+            else voice.after_license(renewal_price(quote, voice.policy))
+        )
+        reply = before_closing(reply, answer, voice)
+    if repost:
+        reply = before_closing(
+            reply, voice.repost((quote.get("offer_terms") or {}).get("paid_usage_days")), voice
+        )
+    return reply
+
+
+def about_the_deal(sentence: str, only_questions: bool) -> bool:
+    """A sentence about the price, the terms or a requirement, which the reply's own steps answer."""
+    # "Can she also come to our store?": the requirements step answers it.
+    if any(first_match(pattern, sentence) for pattern in REQUIREMENT_PATTERNS.values()):
+        return True
+    patterns = (PRICE_TALK, PRICE_PUSH, CONSEQUENCE, PAID_WORDS)
+    if not only_questions:
+        patterns += (TERM_TOKENS, r"\b(?:exclusivity|exclusividad|net|payment|pago|presupuesto)\b")
+    return any(first_match(pattern, sentence) for pattern in patterns)
+
+
 def cover_questions(
     source: str,
     voice: Voice,
@@ -3000,6 +3098,8 @@ def cover_questions(
     answered=None,
     model_topics=(),
     price_quotes=(),
+    offer_quotes=(),
+    read_questions=None,
     tool_answers=(),
     quote=None,
     declined=False,
@@ -3013,6 +3113,8 @@ def cover_questions(
     pending, other, noted = {}, False, []
     count_reply = None
     working_answers = []
+    # Questions about what the standing offer covers, answered from the quote this turn sets.
+    quote_topics = []
     answered_here = set()
     lowest = False
     process = False
@@ -3055,7 +3157,12 @@ def cover_questions(
             # "What about a UGC video?": the reply already says what happens to that format.
             answered_here.add(question)
             continue
-        topic = information_topic(question)
+        topic = information_topic(question, offer_quotes)
+        if topic in QUOTE_TOPICS and quote and not (held or declined):
+            # "That's too high. Does that include usage?": both the step and the answer go out.
+            quote_topics.append(topic)
+            answered_here.add(question)
+            continue
         if (
             first_match(HOW_MANY, question)
             and first_match(COUNT_OBJECT, question)
@@ -3087,31 +3194,19 @@ def cover_questions(
         pending.update({key: label for key, label in extras.items() if key != answered})
         # Whether the question is about the deal is judged on its whole sentence: in "we want
         # 90 days of paid usage, ¿cómo quedaría?" the clause before "¿" is what it asks about.
-        if not (
-            extras
-            or topic
-            or refused
-            or answered == "event_logistics"
-            or asks_if_bot(question)
-            or asks_price(sentence, price_quotes)
-            # "Can she also come to our store?": the requirements step answers it.
-            or any(first_match(pattern, sentence) for pattern in REQUIREMENT_PATTERNS.values())
-            or any(
-                first_match(pattern, sentence)
-                for pattern in (
-                    (PRICE_TALK, PRICE_PUSH, CONSEQUENCE, PAID_WORDS)
-                    if only_questions
-                    else (
-                        PRICE_TALK,
-                        PRICE_PUSH,
-                        TERM_TOKENS,
-                        CONSEQUENCE,
-                        PAID_WORDS,
-                        r"\b(?:exclusivity|exclusividad|net|payment|pago|presupuesto)\b",
-                    )
-                )
+        if (
+            not (
+                extras
+                or topic
+                or refused
+                or answered == "event_logistics"
+                or asks_if_bot(question)
+                or asks_price(sentence, price_quotes)
+                or about_the_deal(sentence, only_questions)
             )
-        ) and real_question(text):
+            and real_question(text)
+            and (read_questions is None or quoted_in(question, read_questions))
+        ):
             # "Your job?", "Right?", "¿Cómo lo ves?": not a question for the creator.
             other = True
             noted.append(text)
@@ -3119,6 +3214,7 @@ def cover_questions(
     if working_answers:
         answers = " ".join(working_answers)
         reply = before_closing(reply, answers, voice) if reply else answers
+    reply = quote_answers(reply, quote_topics, voice, quote, source)
     if count_reply:
         # The count is the answer: "the rate stays" in front of it would read as a refusal.
         stays = re.compile(r"[^.]*\b(?:stays at|se mantiene en)\b[^.]*\.\s*")
@@ -3132,18 +3228,9 @@ def cover_questions(
         if total is not None or not voice.states_price(reply):
             floor_asked = bool(first_match(FLOOR_QUESTION, source))
             reply = before_closing(reply, voice.lowest_price(total, floor_asked=floor_asked), voice)
-    if after_license and answered != "rights_after_usage":
-        # A decline still answers the question, but offers no renewal (R08).
-        answer = (
-            voice.after_license(renewable=False)
-            if declined
-            else voice.after_license(renewal_price(quote, voice.policy))
-        )
-        reply = before_closing(reply, answer, voice)
-    if repost:
-        reply = before_closing(
-            reply, voice.repost((quote.get("offer_terms") or {}).get("paid_usage_days")), voice
-        )
+    reply = rights_answers(
+        reply, voice, quote, after_license and answered != "rights_after_usage", repost, declined
+    )
     extras = list(pending.values())
     if extras:
         topics = voice.pick(" and ", " y ").join(extras)
@@ -3882,6 +3969,7 @@ def negotiate(*args, **kwargs):
             "evidence",
             "last_published_price",
             "last_published_terms",
+            "best_offers",
             "quoted",
         }
         if all(
@@ -4476,7 +4564,7 @@ def standing_offer_reply(turn: Turn):
             )
             if turn.last_reply != question:
                 return preserve(question) | {"fixed_reply": True}
-        topic = information_topic(source)
+        topic = information_topic(source, turn.model_reading.offer_quotes if turn.model_reading else ())
         ack = acknowledgment_language(source)
         if (
             prior.status == "awaiting_review"
