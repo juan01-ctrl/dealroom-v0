@@ -25,7 +25,7 @@ from .deal_sheet import (
 )
 from .dialog import DECLINE, MAX_ASKS, STANDING_OFFER, YES_OPENER, package_question
 from .drafting import money_values
-from .evidence import supports_amount
+from .evidence import comparison_amount, supports_amount
 from .fields import FieldIssue, nonexistent_date
 from .grammar.categories import (
     GENERIC_CATEGORIES,
@@ -4375,6 +4375,18 @@ def standing_offer_reply(turn: Turn):
             return preserve(voice.pick("Thanks for the heads-up.", "Gracias por avisar.")) | {
                 "fixed_reply": True
             }
+        if (
+            prior.status == "quoted"
+            and not (diff.new or diff.compensation_changed or "?" in source)
+            and (comparison := comparison_amount(source))
+        ):
+            amount = f"USD {comparison:,.2f}".removesuffix(".00")
+            question = voice.pick(
+                f"Is {amount} your budget for this package, or are you sharing it as a comparison?",
+                f"¿{amount} es su presupuesto para este paquete o lo mencionan como referencia?",
+            )
+            if turn.last_reply != question:
+                return preserve(question) | {"fixed_reply": True}
         topic = information_topic(source)
         ack = acknowledgment_language(source)
         if (

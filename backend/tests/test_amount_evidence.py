@@ -22,9 +22,11 @@ def test_non_offer_preserves_state(
     before = chat.snapshot["deal"]
     state = chat.state
     reading = {"act": "counter", "budget": {"amount": amount, "quote": quote, "kind": "offer"}}
-    chat.say(message, reading=reading if model else None)
+    reply = chat.say(message, reading=reading if model else None)
     after = chat.snapshot["deal"]
     assert after["terms"]["brand_amount"] == expected
+    if message == "Another creator quoted $1400.":
+        assert "comparison" in reply and "budget" in reply
     if expected == "1300.00":
         assert after["quote"]["total"] == before["quote"]["total"]
         assert after["offer_id"] == before["offer_id"]

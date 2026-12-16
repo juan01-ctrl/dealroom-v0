@@ -105,3 +105,15 @@ def supports_amount(message: str, value: str, quote: str) -> bool:
         if cash_value(occurrence) == target and any(a <= occurrence.start() < b for a, b in quote_spans)
         for evidence in [classify_amount(message, *occurrence.span())]
     )
+
+
+def comparison_amount(message: str) -> Decimal | None:
+    """Return a single comparison amount when the sentence calls for clarification."""
+    source = spoken_amounts(message)
+    values = {
+        evidence.amount
+        for match in _AMOUNT.finditer(source)
+        if (evidence := classify_amount(source, *match.span())).kind == "comparison"
+        and evidence.currency == "USD"
+    }
+    return next(iter(values)) if len(values) == 1 else None
