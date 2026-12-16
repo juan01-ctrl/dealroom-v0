@@ -172,6 +172,11 @@ def language_of(text: str) -> str | None:
     return "es" if es > en else "en" if en > es else None
 
 
+def numbers(text: str) -> set[str]:
+    """Every figure in the text, separators aside: "1,800" and "1800" are one number."""
+    return {re.sub(r"[.,]", "", n) for n in re.findall(r"\d[\d.,]*\d|\d", text)}
+
+
 def check_lead(text: str, request: "DraftRequest") -> str | None:
     """None when the lead only acknowledges and carries no business of its own."""
     lead = text.strip()
@@ -182,6 +187,15 @@ def check_lead(text: str, request: "DraftRequest") -> str | None:
     if COMMITMENT.search(lead):
         return "invalid_courtesy"
     if money_values(lead) - money_values(request.brand_message):
+        return "invalid_courtesy"
+    # Any business the lead names must be the brand's own words: a format, a term, a count.
+    brand = request.brand_message
+    if numbers(lead) - numbers(brand):
+        return "invalid_courtesy"
+    said = " ".join(message["text"] for message in request.transcript)
+    if formats_named(lead) - formats_named(f"{brand} {request.template} {said}"):
+        return "invalid_courtesy"
+    if {w.casefold() for w in BUSINESS.findall(lead)} - {w.casefold() for w in BUSINESS.findall(brand)}:
         return "invalid_courtesy"
     if YEAR.search(lead) or re.search(r"\b\d{1,2}[/-]\d{1,2}\b|\b\d{4}-\d{2}\b", lead):
         return "invalid_courtesy"

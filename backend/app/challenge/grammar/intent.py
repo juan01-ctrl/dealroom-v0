@@ -415,6 +415,22 @@ def walks_away(source: str) -> bool:
     return "refusal" in (refusal_kinds(source) or [])
 
 
+# Words that leave the deal, in a message of any length: "we'll pass", "gonna pass", "not for
+# us", "we'll look elsewhere", "vamos a pasar". A price objection alone has none.
+LEAVING = (
+    r"\b(?:pass(?:ing)?|not interested|no thanks|no thank you|move on|moving on|walk away"
+    r"|look elsewhere|go (?:another|a different) (?:way|direction)|sit this one out|not for us"
+    r"|another creator|someone else|we'?re out|forget it|never ?mind|can'?t make it work"
+    r"|paso|pasamos|vamos a pasar|no nos interesa|no gracias|otro creador|otra creadora"
+    r"|buscar otra|seguimos buscando|lo dejamos|no va a poder ser|no podemos seguir)\b"
+)
+
+
+def leaves_in_words(source: str) -> bool:
+    """The brand's own words leave the deal, not only object to the price."""
+    return walks_away(source) or bool(re.search(LEAVING, source, re.IGNORECASE))
+
+
 # "Lucía must say our product cures back pain", "say she has used it every day for a year":
 # claims a creator can't honestly make. Health claims need a speech verb nearby, so "our product
 # treats you well" or "a cure for boredom" in a brief is not read as a demand.

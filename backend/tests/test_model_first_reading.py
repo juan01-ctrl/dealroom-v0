@@ -166,3 +166,171 @@ def test_a_withdrawal_in_plain_words_still_ends_it(conversation):
     chat = opened(conversation)
     chat.say("We're cancelling the campaign.", reading={"act": "withdraw"})
     assert chat.snapshot["deal"]["status"] == "withdrawn"
+
+
+# Questions about what the standing offer covers. The live replay asked "oes that include
+# usage?" (the "D" lost) and got "I've noted your question" while the same question spelled
+# right was answered: the topic came from a pattern, and Claude's reading could only note it.
+
+
+def offer_question(quote, act="question"):
+    return {"act": act, "questions": [{"topic": "offer_terms", "quote": quote}]}
+
+
+def test_a_misspelled_usage_question_is_answered_from_the_quote(conversation):
+    chat = opened(conversation)
+    reply = chat.say("oes that include usage?", reading=offer_question("oes that include usage?"))
+    assert "organic use only" in reply, reply
+    assert "Paid usage is extra" in reply, reply
+    assert "noted" not in reply, reply
+    assert chat.notes == []
+    assert total(chat) == RATE
+    assert not guard_violations(chat)
+
+
+def test_a_paraphrased_usage_question_is_answered_in_spanish(conversation):
+    chat = opened(conversation)
+    question = "¿y eso ya viene con los derechos para pautarlo?"
+    reply = chat.say(question, reading=offer_question(question))
+    assert "uso orgánico" in reply, reply
+    assert "anot" not in reply, reply
+    assert total(chat) == RATE
+
+
+def test_an_offer_question_that_asks_for_a_change_is_still_priced(conversation):
+    # The model's topic never makes a change a question: "can we add 30 days of ads?" is priced.
+    chat = opened(conversation)
+    message = "Can we add 30 days of paid usage to that?"
+    chat.say(message, reading=offer_question(message))
+    assert total(chat) > RATE
+
+
+def test_a_quote_that_is_not_a_question_in_the_message_answers_nothing(conversation):
+    # The quote must be one of the message's questions: a reading cannot invent one.
+    chat = opened(conversation)
+    reply = chat.say(
+        "Thanks, we'll review internally.",
+        reading=offer_question("Does that include usage?", act="info"),
+    )
+    assert "Paid usage is extra" not in (reply or "")
+    assert total(chat) == RATE
+
+
+def test_a_usage_question_beside_a_scope_change_is_answered(conversation):
+    # Spelled right or not, the question was dropped when the turn also changed the scope.
+    for message, reading in (
+        ("Let's do just the Reel at USD 1,200. Does that include usage?", None),
+        (
+            "Let's do just the Reel at USD 1,200. oes that include usage?",
+            offer_question("oes that include usage?"),
+        ),
+    ):
+        chat = opened(conversation)
+        reply = chat.say(message, reading=reading)
+        assert total(chat) == Decimal("1200.00"), reply
+        assert "organic use only" in reply and "Paid usage is extra" in reply, reply
+        assert "noted" not in reply, reply
+
+
+def test_a_usage_question_beside_a_push_gets_the_step_and_the_answer(conversation):
+    chat = opened(conversation)
+    message = "hat's too high for us. oes that include usage?"
+    reading = offer_question("oes that include usage?", act="pushback")
+    reply = chat.say(message, reading=reading)
+    assert total(chat) < RATE, reply
+    assert "organic use only" in reply and "Paid usage is extra" in reply, reply
+    assert not guard_violations(chat)
+
+
+BOTH = [
+    {"format": "instagram_reel", "quantity": 1, "quote": "the Reel"},
+    {"format": "stories_set_of_three", "quantity": 1, "quote": "the Stories"},
+]
+
+
+def formats(chat) -> set[str]:
+    return {item["code"] for item in chat.snapshot["deal"]["terms"]["deliverables"]}
+
+
+def test_a_full_listing_that_forgets_an_item_does_not_cut_the_scope(conversation):
+    # Live replay: an event request came back as a Reel-only package and the Stories vanished.
+    chat = opened(conversation)
+    message = "Separately, we'd love Lucía to attend our leggings launch event in person."
+    chat.say(
+        message,
+        reading={
+            "act": "change",
+            "package": {
+                "items": [{"format": "instagram_reel", "quantity": 1}],
+                "quote": "attend our leggings launch event",
+            },
+        },
+    )
+    assert formats(chat) == {"instagram_reel", "stories_set_of_three"}
+
+
+def test_a_full_listing_that_names_the_package_still_cuts_it(conversation):
+    chat = opened(conversation)
+    message = "Let's keep only the Reel."
+    chat.say(
+        message,
+        reading={
+            "act": "change",
+            "package": {
+                "items": [{"format": "instagram_reel", "quantity": 1, "quote": "the Reel"}],
+                "quote": "keep only the Reel",
+            },
+        },
+    )
+    assert formats(chat) == {"instagram_reel"}
+
+
+def test_a_decline_reading_without_leaving_words_is_a_push(conversation):
+    # Live replay: "That's too high for us" read as decline_price got the goodbye and no step.
+    chat = opened(conversation)
+    reply = chat.say("That's too high for us.", reading={"act": "decline_price"})
+    assert total(chat) < RATE, reply
+    assert "thanks for letting me know" not in reply.lower(), reply
+
+
+def test_a_push_worded_as_a_question_is_not_noted(conversation):
+    # Live replay: the model read a push, not a question, yet the reply "noted" it for Lucía.
+    for first, push in (
+        ("uf, se nos va bastante de presupuesto la verdad", "no hay forma de ajustarlo un poquito mas?"),
+        ("That's a stretch for us.", "Fine. Is there really no wiggle room at all?"),
+    ):
+        chat = opened(conversation)
+        chat.say(first, reading={"act": "pushback"})
+        reply = chat.say(push, reading={"act": "pushback"})
+        assert "noted" not in reply and "anot" not in reply, reply
+        assert chat.notes == []
+
+
+def test_a_package_the_brand_comes_back_to_keeps_its_best_price(conversation):
+    # Live replay: 1,575 for the Reel and the Stories, then just the Reel, then both again at 1,650.
+    chat = opened(conversation)
+    chat.say("That's too high for us.", reading={"act": "pushback"})
+    offered = total(chat)
+    assert offered < RATE
+    chat.say(
+        "Let's do just the Reel at USD 1,200.",
+        reading={
+            "act": "change",
+            "package": {
+                "items": [{"format": "instagram_reel", "quantity": 1, "quote": "the Reel"}],
+                "quote": "just the Reel",
+            },
+        },
+    )
+    assert formats(chat) == {"instagram_reel"}
+    message = "We really want both the Reel and the Stories. Can you do better?"
+    reply = chat.say(
+        message,
+        reading={
+            "act": "change",
+            "package": {"items": BOTH, "quote": "both the Reel and the Stories"},
+        },
+    )
+    assert formats(chat) == {"instagram_reel", "stories_set_of_three"}, reply
+    assert total(chat) <= offered, reply
+    assert not guard_violations(chat)

@@ -13,7 +13,7 @@ import sys
 import httpx
 
 from app.challenge.drafting import draft_reply, draft_request
-from app.challenge.models import model_reader, model_reply_selector
+from app.challenge.models import model_lead_writer, model_reader
 from app.challenge.reader import validate_read
 from app.challenge.store import CREATORS
 from app.challenge.tools import model_answerer
@@ -98,7 +98,7 @@ async def main():
         assert "240,000" in answers[QUESTIONS[0]] and "TikTok" in answers[QUESTIONS[0]]
 
         print("== Drafting")
-        drafter = model_reply_selector(client, "claude", MODEL, api_key=key)
+        drafter = model_lead_writer(client, "claude", MODEL, api_key=key)
         for message, language in DRAFTS:
             request = draft_request(
                 FACTS,
