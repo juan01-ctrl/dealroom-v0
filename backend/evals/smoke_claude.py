@@ -6,7 +6,9 @@ About 15 short Haiku calls. Prints what Claude returned and what code kept.
 
 import asyncio
 import json
+import logging
 import os
+import sys
 
 import httpx
 
@@ -39,7 +41,18 @@ FACTS = (
 
 async def main():
     key = os.environ["ANTHROPIC_API_KEY"]
+    only = sys.argv[1] if len(sys.argv) > 1 else None
+    if only == "tools":
+        # Every round of the tool loop and every answer code drops.
+        logging.basicConfig(level=logging.WARNING, format="  %(message)s")
+        logging.getLogger("app.challenge.tools").setLevel(logging.DEBUG)
     async with httpx.AsyncClient(timeout=60) as client:
+        if only == "tools":
+            answerer = model_answerer(client, MODEL, api_key=key)
+            print("== Tool answers")
+            for pair in await answerer(QUESTIONS, policy=LUCIA, quote=None, language="en"):
+                print("  kept:", pair)
+            return
         reader = model_reader(client, "claude", MODEL, api_key=key)
         print("== Reading")
         right = 0

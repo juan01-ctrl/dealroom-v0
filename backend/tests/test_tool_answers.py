@@ -101,14 +101,18 @@ def test_the_loop_stops_after_the_lookup_budget():
     assert run(provider) == []
     assert len(sent) == MAX_LOOKUPS + 1
     assert "tools" not in sent[-1]
+    # Only the last call is held to the answer schema; the reading rounds are free to call tools.
+    assert all("format" not in body.get("output_config", {}) for body in sent[:-1])
+    assert sent[-1]["output_config"]["format"]["type"] == "json_schema"
 
 
 def test_an_answer_without_a_lookup_is_never_trusted():
     final = {"answers": [{"question": QUESTION, "answer": "240,000.", "source": "creator_profile"}]}
-    provider, _ = claude(
+    provider, sent = claude(
         [{"content": [{"type": "text", "text": json.dumps(final)}], "stop_reason": "end_turn"}]
     )
     assert run(provider) == []
+    assert len(sent) == 1
 
 
 def test_a_question_about_the_creator_gets_her_data_instead_of_a_note(conversation):

@@ -33,8 +33,9 @@ ANSWER_TOKENS = 600
 ANSWER_LIMIT = 300
 
 ANSWER_SYSTEM = (
-    "You answer a brand's questions about a content creator for her manager. Use the tools to "
-    "read the creator's profile, her working terms and the offer on the table, then answer each "
+    "You answer a brand's questions about a content creator for her manager. You know nothing "
+    "about her except what the tools return: call them first to read her profile, her working "
+    "terms and the offer on the table, then answer each "
     "question only from what the tools returned. If the tools do not answer a question, leave "
     "it out: never guess, never estimate, never add engagement rates, demographics, past brands "
     "or results that the tools do not state. No prices, discounts, promises or approvals. One or "
@@ -159,29 +160,29 @@ def model_answerer(
     """Claude with the read-only tools, in a loop of at most ``MAX_LOOKUPS`` rounds of calls."""
     schema = claude_schema(Answers.model_json_schema())
 
-    async def ask(body: dict) -> dict:
+    async def ask(body: dict, *, final: bool) -> dict:
         reasoning = claude_reasoning(model)
-        output_config = {
-            **reasoning.pop("output_config", {}),
-            "format": {"type": "json_schema", "schema": schema},
-        }
+        output_config = reasoning.pop("output_config", {})
+        if final:
+            # Only the last call is held to the schema: with the schema on, Claude answered
+            # {"answers": []} at once without reading anything (live check, 2026-12-16).
+            output_config = output_config | {"format": {"type": "json_schema", "schema": schema}}
         response = await client.post(
             "https://api.anthropic.com/v1/messages",
             headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
-            json={
-                "model": model,
-                "max_tokens": ANSWER_TOKENS,
-                **reasoning,
-                **body,
-                "output_config": output_config,
-            },
+            json={"model": model, "max_tokens": ANSWER_TOKENS, **reasoning, **body}
+            | ({"output_config": output_config} if output_config else {}),
         )
         if response.status_code >= 400:
             logger.warning(
                 "Claude tool turn failed status=%s body=%s", response.status_code, response.text[:300]
             )
         response.raise_for_status()
-        return response.json()
+        body = response.json()
+        logger.debug(
+            "Tool call final=%s stop=%s content=%s", final, body.get("stop_reason"), body.get("content")
+        )
+        return body
 
     async def answer(
         questions: list[str], *, policy: dict, quote: dict | None, language: str
@@ -196,21 +197,14 @@ def model_answerer(
                 ),
             }
         ]
-        for round_ in range(MAX_LOOKUPS + 1):
-            # The last round offers no tools: Claude must answer from what it already read.
-            offer_tools = round_ < MAX_LOOKUPS
+        # Up to MAX_LOOKUPS rounds of reading, then one call, without tools, for the answers.
+        for _ in range(MAX_LOOKUPS):
             body = await ask(
-                {"system": ANSWER_SYSTEM, "messages": messages}
-                | ({"tools": TOOLS} if offer_tools else {})
+                {"system": ANSWER_SYSTEM, "messages": messages, "tools": TOOLS}, final=False
             )
             uses = [block for block in body.get("content", []) if block.get("type") == "tool_use"]
             if not uses:
-                if body.get("stop_reason") in {"max_tokens", "refusal"}:
-                    return []
-                text = "".join(
-                    b.get("text", "") for b in body.get("content", []) if b.get("type") == "text"
-                )
-                return verified_answers(Answers.model_validate_json(text), questions, called)
+                break
             results = []
             for use in uses:
                 output = tools.get(use["name"])
@@ -230,6 +224,15 @@ def model_answerer(
                 {"role": "assistant", "content": body["content"]},
                 {"role": "user", "content": results},
             ]
-        return []
+        if not called:
+            # Nothing read, nothing to stand behind: no answer is trusted without a lookup.
+            return []
+        body = await ask({"system": ANSWER_SYSTEM, "messages": messages}, final=True)
+        if body.get("stop_reason") in {"max_tokens", "refusal"}:
+            return []
+        text = "".join(b.get("text", "") for b in body.get("content", []) if b.get("type") == "text")
+        if not text:
+            return []
+        return verified_answers(Answers.model_validate_json(text), questions, called)
 
     return answer
