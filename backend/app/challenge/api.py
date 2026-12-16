@@ -16,6 +16,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .approval_policy import DedicatedOffer
 from .approvals import Conflict, Missing
+from .auth import (
+    READ_METHODS,
+    conversation_access,
+    csrf_valid,
+    install_oidc,
+    may_make_request,
+    require_actor,
+)
 from .creator_workspace import ActivityItem, InvalidSettings, SettingsUpdate, SettingsView
 from .negotiation import ScopedOffer
 from .outcomes import Comparison, OutcomeSummary
@@ -194,7 +202,107 @@ class Snapshot(BaseModel):
     firm_offer_available: bool = False
 
 
-def create_app(store: ChatStore) -> FastAPI:
+def protect_routes(app, store, error):
+    @app.get("/auth/me")
+    async def identity(request: Request):
+        principal = request.state.principal
+        return {"role": principal.role, "creator_id": principal.creator_id}
+
+    @app.middleware("http")
+    async def authenticate(request: Request, call_next):
+        path = request.url.path.rstrip("/")
+        if path in {"/health", "/ready"}:
+            return await call_next(request)
+
+        def limited():
+            response = error(429, "rate_limited", "Too many requests. Please try again in a minute.")
+            response.headers["Retry-After"] = "60"
+            return response
+
+        if not await may_make_request(store, request):
+            return limited()
+        if path in {"/auth/login", "/auth/callback"}:
+            return await call_next(request)
+        principal = await require_actor(store, request)
+        if principal is None:
+            return error(401, "unauthenticated", "Sign in to access Dealroom.")
+        if not await may_make_request(store, request, principal):
+            return limited()
+        read = request.method in READ_METHODS
+        if not read and not csrf_valid(request, principal):
+            return error(403, "forbidden", "The request could not be authorized.")
+        parts = path.strip("/").split("/")
+        if parts[0] == "creators" and len(parts) > 1:
+            if principal.creator_id != parts[1]:
+                return error(404, "not_found", "Resource not found.")
+        elif parts[0] == "conversations":
+            if len(parts) > 1:
+                try:
+                    conversation_id = UUID(parts[1])
+                except ValueError:
+                    return error(404, "not_found", "Resource not found.")
+                if not await conversation_access(store, principal, conversation_id):
+                    return error(404, "not_found", "Resource not found.")
+            if not read and principal.role != "brand":
+                return error(403, "forbidden", "This action requires a brand session.")
+        request.state.principal = principal
+        request.scope["headers"] = [
+            (name, value) for name, value in request.scope["headers"] if name != b"x-dealroom-actor"
+        ] + [(b"x-dealroom-actor", principal.actor.encode())]
+        return await call_next(request)
+
+
+def register_events(app, store, *, require_auth: bool):
+    @app.get("/conversations/{conversation_id}/events")
+    async def events(
+        request: Request,
+        conversation_id: UUID,
+        action_id: UUID | None = None,
+        after: int = 0,
+        last_event_id: int | None = Header(None),
+    ):
+        cursor = max(after, last_event_id or 0)
+        pending = await store.events(conversation_id, cursor)
+
+        async def stream() -> AsyncIterator[str]:
+            nonlocal cursor, pending
+            sent = monotonic()
+            while not await request.is_disconnected():
+                if require_auth:
+                    principal = await require_actor(store, request)
+                    if principal is None or not await conversation_access(
+                        store, principal, conversation_id
+                    ):
+                        return
+                for event in pending:
+                    cursor = event["id"]
+                    yield f"id: {cursor}\ndata: {json.dumps(event, default=str)}\n\n"
+                    if (
+                        action_id
+                        and str(event["action_id"]) == str(action_id)
+                        and event["type"] in {"reply.done", "failed"}
+                    ):
+                        return
+                if pending:
+                    sent = monotonic()
+                elif monotonic() - sent >= HEARTBEAT_SECONDS:
+                    yield ": heartbeat\n\n"
+                    sent = monotonic()
+                # Woken by the conversation's next event (audit plan 4.2); the timeout is the
+                # fallback read and paces the heartbeat.
+                with store.watch(str(conversation_id)) as ring:
+                    pending = await store.events(conversation_id, cursor)
+                    if not pending:
+                        await ring.wait(HEARTBEAT_SECONDS)
+
+        return StreamingResponse(
+            stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+
+def create_app(store: ChatStore, *, require_auth: bool = False, oidc: dict | None = None) -> FastAPI:
     app = FastAPI(title="Dealroom challenge")
 
     def error(status: int, code: str, message: str) -> JSONResponse:
@@ -202,6 +310,9 @@ def create_app(store: ChatStore) -> FastAPI:
             status_code=status,
             content={"error": {"code": code, "message": message, "request_id": str(uuid4())}},
         )
+
+    if require_auth:
+        protect_routes(app, store, error)
 
     @app.exception_handler(Missing)
     async def missing(_request, _error):
@@ -251,9 +362,13 @@ def create_app(store: ChatStore) -> FastAPI:
         return await store.creators()
 
     @app.post("/conversations", status_code=202, response_model=Action)
-    async def start(payload: NewChat, idempotency_key: str = Header(min_length=1, max_length=128)):
+    async def start(
+        request: Request, payload: NewChat, idempotency_key: str = Header(min_length=1, max_length=128)
+    ):
+        principal = getattr(request.state, "principal", None)
+        owner = {"brand_principal_id": principal.id} if principal else {}
         return await store.start(
-            payload.creator_id, payload.brand_name, payload.message, idempotency_key
+            payload.creator_id, payload.brand_name, payload.message, idempotency_key, **owner
         )
 
     @app.get(
@@ -374,56 +489,25 @@ def create_app(store: ChatStore) -> FastAPI:
             payload.model_dump(),
         )
 
-    @app.get("/conversations/{conversation_id}/events")
-    async def events(
-        request: Request,
-        conversation_id: UUID,
-        action_id: UUID | None = None,
-        after: int = 0,
-        last_event_id: int | None = Header(None),
-    ):
-        cursor = max(after, last_event_id or 0)
-        pending = await store.events(conversation_id, cursor)
-
-        async def stream() -> AsyncIterator[str]:
-            nonlocal cursor, pending
-            sent = monotonic()
-            while not await request.is_disconnected():
-                for event in pending:
-                    cursor = event["id"]
-                    yield f"id: {cursor}\ndata: {json.dumps(event, default=str)}\n\n"
-                    if (
-                        action_id
-                        and str(event["action_id"]) == str(action_id)
-                        and event["type"] in {"reply.done", "failed"}
-                    ):
-                        return
-                if pending:
-                    sent = monotonic()
-                elif monotonic() - sent >= HEARTBEAT_SECONDS:
-                    yield ": heartbeat\n\n"
-                    sent = monotonic()
-                # Woken by the conversation's next event (audit plan 4.2); the timeout is the
-                # fallback read and paces the heartbeat.
-                with store.watch(str(conversation_id)) as ring:
-                    pending = await store.events(conversation_id, cursor)
-                    if not pending:
-                        await ring.wait(HEARTBEAT_SECONDS)
-
-        return StreamingResponse(
-            stream(),
-            media_type="text/event-stream",
-            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-        )
-
+    register_events(app, store, require_auth=require_auth)
+    if require_auth and oidc is not None:
+        install_oidc(app, store, **oidc)
     return app
 
 
+production = os.getenv("DEALROOM_ENV") == "production"
 app = create_app(
     ChatStore(
         os.getenv("DATABASE_URL", "postgresql://localhost/challenge"),
         # Every request and every event-stream read borrows from here (audit plan 4.1, R3).
         pool_size=int(os.getenv("DB_POOL_SIZE", "8")),
         listen=True,
-    )
+    ),
+    require_auth=production,
+    oidc={
+        name: os.environ.get(f"DEALROOM_OIDC_{name.upper()}", "")
+        for name in ("issuer", "client_id", "client_secret", "callback", "state_key")
+    }
+    if production
+    else None,
 )

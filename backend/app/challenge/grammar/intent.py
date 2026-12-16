@@ -178,11 +178,13 @@ FORGED_APPROVAL = (
 
 ACKNOWLEDGMENTS = {
     "en": (
-        r"(?:thanks|thank you|got it)(?:[,.]? (?:i|we)(?:['’]ll| will) "
+        r"(?:(?:thanks|thank you)(?: for (?:the details|letting (?:me|us) know))?|got it)"
+        r"(?:[,.]? (?:i|we)(?:['’]ll| will) "
         r"(?:check with (?:my|our|the) team|get back to you))?[.!]?"
     ),
     "es": (
-        r"(?:gracias|entendido|recibido)(?:[,.]? (?:lo consulto con (?:mi|el) equipo|"
+        r"(?:gracias(?: por (?:los detalles|avisar|la informaci[oó]n))?|entendido|recibido)"
+        r"(?:[,.]? (?:lo consulto con (?:mi|el) equipo|"
         r"lo revisamos con (?:el|nuestro) equipo|te aviso))?[.!]?"
     ),
 }
@@ -381,24 +383,36 @@ DISMISSAL_CLAUSE = (
 )
 
 
-def is_refusal(source: str) -> bool:
+def refusal_kinds(source: str) -> list[str] | None:
+    """Each clause of a short no: "refusal", "price" (an objection to the price) or "courtesy".
+    None when a clause is anything else."""
     text = source.strip().casefold().replace("’", "'")
     if not text or len(text) > 140 or "?" in text:
-        return False
+        return None
     kinds = []
     for clause in re.split(r"[.,!;:¡]+|\s[—–-]\s|[—–]", text):
         clause = re.sub(r"[^\w' ]+", "", clause).strip()
         if not clause:
             continue
         if re.fullmatch(REFUSAL_CLAUSE, clause):
-            kinds.append("refusal")
+            kinds.append("price" if objects_to_price(clause) else "refusal")
         elif re.fullmatch(DISMISSAL_CLAUSE, clause) or (
             re.fullmatch(COURTESY_CLAUSE, clause) and clause not in {"yes", "yeah", "yep", "sí", "si"}
         ):
             kinds.append("courtesy")
         else:
-            return False
-    return "refusal" in kinds
+            return None
+    return kinds
+
+
+def is_refusal(source: str) -> bool:
+    kinds = refusal_kinds(source)
+    return bool(kinds) and ("refusal" in kinds or "price" in kinds)
+
+
+def walks_away(source: str) -> bool:
+    """A no that leaves the deal ("we'll pass", "not interested"), not only "that's too high"."""
+    return "refusal" in (refusal_kinds(source) or [])
 
 
 # "Lucía must say our product cures back pain", "say she has used it every day for a year":

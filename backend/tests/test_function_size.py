@@ -17,7 +17,6 @@ GRANDFATHERED = {
     "challenge/negotiation.py:read_turn": 211,
     "challenge/negotiation.py:price": 179,
     "challenge/negotiation.py:cover_questions": 188,
-    "challenge/negotiation.py:quote_reply": 153,
     "challenge/negotiation.py:read_and_price": 205,
     "challenge/terms.py:parse_scope_edit": 160,
     "challenge/terms.py:term_patch": 277,

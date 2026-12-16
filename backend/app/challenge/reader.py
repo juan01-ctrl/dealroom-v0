@@ -33,7 +33,21 @@ from .grammar.numbers import in_days
 from .languages import SUPPORTED_LANGUAGES, language_code, named_languages
 from .terms import Terms, detect_rights, read_references
 
-Act = Literal["accept", "counter", "change", "question", "info", "decline", "other"]
+# What the brand does to the offer. With Claude, pushback, final_offer, decline_price, decline and
+# withdraw decide the negotiation (negotiation.model_act): code no longer needs the exact words.
+Act = Literal[
+    "accept",
+    "counter",
+    "pushback",
+    "final_offer",
+    "change",
+    "question",
+    "info",
+    "decline_price",
+    "decline",
+    "withdraw",
+    "other",
+]
 AcceptTarget = Literal["current_offer", "earlier_offer", "alternative", "unclear"]
 QuestionTopic = Literal["price", "deal_terms", "rights_after_usage", "creator", "process", "other"]
 
@@ -319,6 +333,10 @@ def valid_usage(usage: ReadUsage, message: str) -> int | None:
     return None
 
 
+# A numbered point at the start of a line: "10. We really want…", "2) Paid usage".
+LIST_MARKER = r"(?m)^[ \t]*([0-9]{1,3})[.)][ \t]+(?=[^\W\d])"
+
+
 def valid_budget(budget: ReadAmount, message: str) -> str | None:
     if not in_message(budget.quote, message):
         return None
@@ -342,6 +360,10 @@ def valid_budget(budget: ReadAmount, message: str) -> str | None:
     digit = re.search(r"[0-9]", normalize(budget.quote))
     figure = start + (digit.start() if digit else 0)
     if inside(figure, hypothetical_spans(text)):
+        return None
+    # "10. We really want both…": a list marker pasted with the message numbers a point, it
+    # is not an amount.
+    if any(marker.start(1) == figure for marker in re.finditer(LIST_MARKER, text)):
         return None
     # As in the grammar, a reported figure gives way only to one the brand names itself.
     own = [m for m in re.finditer(r"[0-9][0-9.,]*[0-9]|[0-9]{3,}", text) if m.start() != figure]
@@ -463,6 +485,10 @@ class ModelReading(BaseModel):
     # The brand's own words for each question the model read as asking a price: the reply
     # answers those with prices, whatever the wording ("what would she run us?").
     price_quotes: list[str] = Field(default_factory=list)
+    # Questions about the creator, the process or anything else, in the brand's words: Claude may
+    # answer them from read-only lookups (tools.py); ``answers`` holds the ones code verified.
+    open_questions: list[str] = Field(default_factory=list)
+    answers: list[tuple[str, str]] = Field(default_factory=list)
     requirements: list[ReadRequirement] = Field(default_factory=list)
     # The brief's content notes, verbatim: shown back, never priced (R11).
     brief_notes: list[str] = Field(default_factory=list)
@@ -485,8 +511,14 @@ def validate_read(
     rates: dict,
     today: date | None = None,
     current_items: list[dict] | None = None,
+    trusted: bool = False,
 ) -> ModelReading | None:
     """Keep only the parts of the model's reading that the message itself supports.
+
+    ``trusted``: Claude read the whole turn. Its values still have to be in the message (the
+    quote, and the number or date in the quote), but code no longer asks for the exact words a
+    grammar would: a request needs no "please", a question no "?", and a condition elsewhere in
+    the message does not void a package stated plainly in its own sentence.
 
     Which of two values the brand meant ("Ads for 2 months, no wait, organic only") is the
     model's reading of the message; code checks that what it read is there, and the merge checks
@@ -501,11 +533,10 @@ def validate_read(
         return None
     reading = ModelReading(act=read.act, accept_target=read.accept_target)
     if read.package:
-        items = (
-            None
-            if first_match(CONDITIONAL, message)
-            else valid_package(read.package, message, rates, current_items)
+        conditional = first_match(
+            CONDITIONAL, clause_of(read.package.quote, message) if trusted else message
         )
+        items = None if conditional else valid_package(read.package, message, rates, current_items)
         if items:
             reading.deliverables, reading.deliverables_quote = items, read.package.quote
         else:
@@ -570,22 +601,27 @@ def validate_read(
     asked = [
         question
         for question in read.questions
-        if in_message(question.quote, message) and asked_in(question.quote, message)
+        if affirmative_evidence(question.quote, message)
+        and (trusted or asked_in(question.quote, message))
     ]
     reading.question_topics = [question.topic for question in asked]
     reading.price_quotes = [question.quote for question in asked if question.topic == "price"]
+    reading.open_questions = [
+        question.quote for question in asked if question.topic in {"creator", "process", "other"}
+    ]
     reading.requirements = [
         requirement
         for requirement in read.requirements
         if affirmative_evidence(requirement.quote, message)
         and (
-            requirement.withdrawn
-            or (
-                first_match(KIND_EVIDENCE.get(requirement.kind, r"."), requirement.quote)
-                and first_match(REQUEST, clause_of(requirement.quote, message))
-                # "Are you deleting the videos after the ads?" asks; it obliges nothing.
-                and not clause_of(requirement.quote, message).rstrip().endswith("?")
+            first_match(KIND_EVIDENCE.get(requirement.kind, r"."), requirement.quote)
+            and (
+                requirement.withdrawn
+                or trusted
+                or first_match(REQUEST, clause_of(requirement.quote, message))
             )
+            # A question names a requirement without necessarily asking for it.
+            and not clause_of(requirement.quote, message).rstrip().endswith("?")
         )
     ]
     reading.brief_notes = brief_notes(read.notes, message)
@@ -734,7 +770,7 @@ KIND_EVIDENCE: dict[RequirementKind, str] = {
         r"\b(?:guarantee[ds]?|garant[ií]a|garantizar|sales|conversions?|leads|ventas|conversiones|roas|kpis?)\b"
     ),
     "in_person": (
-        r"\b(?:in[- ]person|on[- ]site|attend\w*|host\w*|appearances?|events?|meet[- ]and[- ]greets?"
+        r"\b(?:in[- ]person|on[- ]site|attend\w*|host\w*|appearances?|events?|launch part(?:y|ies)|meet[- ]and[- ]greets?"
         r"|en persona|presencial\w*|asist\w+|eventos?|lanzamiento|viaj\w+)\b"
     ),
 }
@@ -970,9 +1006,12 @@ def merge_amount(
     """A price the model read and code checked counts as the brand's offer.
 
     Where the brand named two figures for its offer ("1,000. No, 1,100"), the last one is already
-    read and stays. Otherwise the grammar's own amount stays, and the model's fills only a gap. Amounts the grammar left open on purpose (ranges, other currencies,
-    conditions) stay open: the model does not turn a question into a price. Past figures and
-    amounts attributed to the creator never count.
+    read and stays. Otherwise, when Claude read the whole turn (``full_package``), its checked
+    figure wins: it was validated against the quote, injected and hypothetical spans and list
+    markers, and it reads typos and paraphrases the grammar misses. On the gated path the
+    grammar's own amount stays, and the model's fills only a gap. Amounts the grammar left open on
+    purpose (ranges, other currencies, conditions) stay open: the model does not turn a question
+    into a price. Past figures and amounts attributed to the creator never count.
     """
     if not model.brand_amount or model.brand_amount_kind not in {"offer", "budget"}:
         return
@@ -981,7 +1020,7 @@ def merge_amount(
     quote = model.brand_amount_quote or ""
     if first_match(CONDITIONAL, quote) or first_match(r"[0-9]\s*(?:-|–|to|a)\s*\$?[0-9]", quote):
         return
-    if patch.get("brand_amount") is None:
+    if patch.get("brand_amount") is None or model.full_package:
         patch["brand_amount"] = (model.brand_amount, quote)
 
 
@@ -1141,7 +1180,10 @@ def merge_fields(patch: dict, unresolved: set, issues: dict, model: ModelReading
             )
     for field in ("category", "content_language"):
         value = getattr(model, field)
-        if value is not None and (field not in patch or field in unresolved):
+        # The category screens policy (blocked and reviewed categories), so the grammar's stays
+        # where it read one. The content language is the model's when it read the whole turn.
+        model_wins = field == "content_language" and model.full_package
+        if value is not None and (field not in patch or field in unresolved or model_wins):
             patch[field] = (value, getattr(model, f"{field}_quote"))
             unresolved.discard(field)
             issues.pop(field, None)

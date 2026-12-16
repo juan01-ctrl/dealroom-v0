@@ -143,6 +143,9 @@ export async function send<T>(
   { fetcher = fetch, deadline = REQUEST_DEADLINE_MS }: SendOptions = {},
 ): Promise<T> {
   const headers = new Headers();
+  const csrf = typeof document === "undefined" ? undefined : document.cookie
+    .split("; ").find((cookie) => cookie.startsWith("__Host-dealroom-csrf="))?.split("=")[1];
+  if (csrf && !["GET", "HEAD", "OPTIONS"].includes(method)) headers.set("X-CSRF-Token", csrf);
   if (body) headers.set("Content-Type", "application/json");
   if (key) headers.set("Idempotency-Key", key);
   if (actor) headers.set("X-Dealroom-Actor", actor);

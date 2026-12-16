@@ -9,14 +9,16 @@ from psycopg_pool import AsyncConnectionPool
 
 from .models import (
     model_contract_reader,
-    model_drafter,
     model_interpreter,
     model_judge,
     model_reader,
+    model_reply_selector,
     prompt_fingerprint,
 )
 from .notify import JOBS
 from .store import ChatStore
+from .tools import model_answerer
+from .turn_budget import count_provider_request
 from .turn_log import runtime_info
 from .workflow import INFERENCE_TIMEOUT_SECONDS, build_graph, process_one
 
@@ -68,6 +70,9 @@ def model_checks(client, provider: str, model: str, api_key: str | None):
             # decides whether the turn is a yes, and the grammar reads a turn it could not.
             reader.contract = model_contract_reader(client, provider, model, api_key=api_key)
             reader.contract_mode = contract_mode
+        if provider == "claude" and os.getenv("TOOL_ANSWERS", "on") != "off":
+            # Questions about the creator are answered from read-only lookups (tools.py).
+            reader.answerer = model_answerer(client, model, api_key=api_key)
     mode = judging_mode(provider, os.getenv("JUDGE_MODE"))
     if mode != "off":
         judge = model_judge(client, provider, os.getenv("JUDGE_MODEL", model), api_key=api_key)
@@ -166,13 +171,16 @@ async def main():
     store = ChatStore(url, pool_size=concurrency + 2, listen=True)
     async with (
         checkpoints,
-        httpx.AsyncClient(timeout=INFERENCE_TIMEOUT_SECONDS) as client,
+        httpx.AsyncClient(
+            timeout=INFERENCE_TIMEOUT_SECONDS,
+            event_hooks={"request": [count_provider_request]},
+        ) as client,
     ):
         saver = AsyncPostgresSaver(checkpoints)
         api_key = os.getenv("ANTHROPIC_API_KEY")
         interpret = model_interpreter(client, provider, model, api_key=api_key)
         drafter = (
-            model_drafter(client, provider, model, api_key=api_key)
+            model_reply_selector(client, provider, model, api_key=api_key)
             if drafting_enabled(provider, os.getenv("REPLY_DRAFTING", "auto"))
             else None
         )
@@ -186,10 +194,16 @@ async def main():
             drafter=drafter,
             prompt_hash=prompt_fingerprint(),
         )
+        runtime["production"] = os.getenv("DEALROOM_ENV") == "production"
+        if runtime["production"]:
+            mode = os.getenv("DEALROOM_PUBLICATION_MODE", "review_only")
+            if mode not in {"review_only", "autonomous"}:
+                raise ValueError("Unsupported Dealroom publication mode")
+            runtime["publication_mode"] = mode
         logger.info("Worker running %s turn(s) at once", concurrency)
         try:
             await asyncio.gather(
-                watch_progress(store),
+                *(() if runtime.get("publication_mode") == "review_only" else (watch_progress(store),)),
                 *(run_loop(store, graph, runtime) for _ in range(concurrency)),
             )
         finally:

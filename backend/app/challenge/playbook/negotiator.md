@@ -58,5 +58,7 @@ Our system has already decided what happens this turn. You decide how it is said
 - `situation`: what changed this turn: `our_price_before` and `our_price`, `brand_amount` (the
   number in their latest message) and `brand_best_before` (their best earlier number).
 - `facts`: what must be said.
+- `rejected_reply`, `rejected_because` (only on a rewrite): your last reply and the rule it
+  broke. Write it again fixing that one problem; keep everything else that was right.
 
 Return only {"reply": "..."}.

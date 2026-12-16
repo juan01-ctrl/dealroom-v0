@@ -87,6 +87,8 @@ def update_conditions(previous, message, source_id, offer_id, *, trusted=True):
 
 def close_blocker(sheet, *, revision_id=None, now=None):
     """Check unresolved obligations on the effective sheet, including preserved-turn flags."""
+    if sheet.get("paused"):
+        return "paused"
     if sheet.get("pending_conditions"):
         return "approval"
     if sheet.get("pending_requirements"):
@@ -102,6 +104,27 @@ def close_blocker(sheet, *, revision_id=None, now=None):
     ):
         return "expired"
     return None
+
+
+def usage_option(sheet):
+    """The paid-usage option the last reply priced in full, as a quote, or None.
+
+    It is published: the reply named its usage and its total. A quote equal to it is not a
+    revision the brand has not seen, so naming it can close it in one turn.
+    """
+    question = (sheet or {}).get("pending_question") or {}
+    quote = (sheet or {}).get("quote") or {}
+    if question.get("kind") != "choose_usage" or not question.get("amount") or not quote:
+        return None
+    if question.get("offer") != (sheet.get("offer_id") or f"total:{quote.get('total')}"):
+        return None
+    usage = {
+        key: question[key]
+        for key in ("usage_channel", "usage_territory", "usage_deliverables")
+        if question.get(key) is not None
+    }
+    terms = quote["offer_terms"] | {"paid_usage_days": question.get("usage_days")} | usage
+    return {"total": question["amount"], "currency": quote.get("currency", "USD"), "offer_terms": terms}
 
 
 def same_offer(left, right):

@@ -24,6 +24,7 @@ DealStatus = Literal["clarifying", "quoted", "awaiting_review", "declined", "wit
 # saves these on their own and lays them over the sheet for the next turn. A flag that only
 # lives on the sheet is lost on exactly those turns: add new ones here.
 TURN_FLAGS = (
+    "paused",
     "pending_conditions",
     "reply_language",
     "last_asked",
@@ -49,6 +50,7 @@ def with_turn_flags(sheet: dict[str, Any], flags: dict[str, Any]) -> dict[str, A
 # Keys that are written only when they hold a value, so the stored JSON (and the
 # deal.updated frame the browser reads) keeps the shape it had before typing.
 OPTIONAL_KEYS = (
+    "paused",
     "status",
     "brief_notes",
     "pending_format",
@@ -63,6 +65,8 @@ OPTIONAL_KEYS = (
     "budget_terms",
     "concession_anchor",
     "final_countered",
+    "firm_counter_key",
+    "pushed_back",
     "payment_countered",
     "noted_questions",
     "pending_question",
@@ -231,6 +235,9 @@ class DealSheet(BaseModel):
     concession_anchor: str | None = None
     # A final offer at or above the floor was countered once for this package.
     final_countered: bool | None = None
+    firm_counter_key: str | None = None
+    # The brand's push on our price ("can you do better?") already earned its one step.
+    pushed_back: bool | None = None
     # The quote stated the creator's payment term instead of the longer one the brand asked for.
     payment_countered: bool | None = None
     # The question the last reply asked the brand to answer with a yes, and what the yes settles
@@ -250,6 +257,7 @@ class DealSheet(BaseModel):
     # In an amendment: the amount of the agreement being changed, to compare new totals with.
     agreed_amount: str | None = None
     # In an amendment: the brand asked to cancel the agreement itself, which only the creator can do.
+    paused: bool | None = None
     cancel_requested: bool | None = None
     reschedule_after: date | None = None
     # The proposal the creator rejected (package and amount). That proposal is retired, not the

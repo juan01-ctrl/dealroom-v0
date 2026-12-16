@@ -246,3 +246,86 @@ def test_a_concise_paraphrase_that_keeps_the_sign_off_is_sent():
         request(CONDITION_FACTS, brand="If legal signs off we're good", situation={}),
     )
     assert (outcome.reply, outcome.source) == (kept, "model")
+
+
+# One rewrite: the writer gets a second chance to meet the same checks, never looser ones.
+
+
+def drafts(*replies):
+    """A writer that answers with each reply in turn and records what it was asked."""
+    asked = []
+
+    async def drafter(req):
+        asked.append(req)
+        return replies[len(asked) - 1]
+
+    return drafter, asked
+
+
+def test_a_rejected_draft_is_rewritten_once_with_the_reason():
+    first = Written(FACTS.replace("USD 1,900", "USD 1,850"), True)
+    fixed = Written("Since you came up, " + FACTS[0].lower() + FACTS[1:], True)
+    drafter, asked = drafts(first, fixed)
+    outcome = asyncio.run(draft_reply(drafter, request(), 10))
+    assert outcome.source == "model", outcome
+    assert len(asked) == 2
+    assert asked[1].feedback[0] == first.reply
+    assert asked[1].feedback[1].startswith("new_amount")
+    prompt = json.loads(write_prompt(asked[1]))
+    assert prompt["rejected_reply"] == first.reply and "amount" in prompt["rejected_because"]
+
+
+def test_an_unfaithful_draft_is_rewritten_with_the_checker_problem():
+    first = Written(FACTS, False, "says 'includes paid usage', facts say organic only")
+    drafter, asked = drafts(first, Written(FACTS, True))
+    outcome = asyncio.run(draft_reply(drafter, request(), 10))
+    assert outcome.source == "model"
+    assert "organic only" in asked[1].feedback[1]
+
+
+def test_a_rewrite_that_still_fails_sends_the_template_and_stops():
+    bad = Written(FACTS.replace("USD 1,900", "USD 1,700"), True)
+    drafter, asked = drafts(bad, bad, bad)
+    outcome = asyncio.run(draft_reply(drafter, request(), 10))
+    assert (outcome.source, outcome.rejected, outcome.reply) == ("template", "new_amount", FACTS)
+    assert len(asked) == 2
+
+
+def test_a_faithful_rewrite_is_still_checked_by_code():
+    drafter, _ = drafts(
+        Written(FACTS, False, "tone"), Written(FACTS + " A USD 300 rush fee applies.", True)
+    )
+    outcome = asyncio.run(draft_reply(drafter, request(), 10))
+    assert outcome.source == "template"
+    assert outcome.rejected == "new_amount"
+
+
+def test_the_fact_check_sees_the_brand_amounts_not_its_words():
+    import httpx
+
+    from app.challenge.models import model_drafter
+
+    seen = []
+
+    def provider(req):
+        body = json.loads(req.content)
+        seen.append(body)
+        if len(seen) == 1:
+            return httpx.Response(
+                200, json={"content": [{"type": "text", "text": json.dumps({"reply": FACTS})}]}
+            )
+        verdict = {"faithful": True, "problem": ""}
+        return httpx.Response(200, json={"content": [{"type": "text", "text": json.dumps(verdict)}]})
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(provider)) as client:
+            drafter = model_drafter(client, "claude", "claude-haiku-5-5", api_key="synthetic")
+            return await drafter(request(brand="We can do 1800, final."))
+
+    written = asyncio.run(exercise())
+    assert written.verified
+    checked = json.loads(seen[1]["messages"][0]["content"])
+    # Its amounts only: the brand's words never reach the checker.
+    assert checked["brand_amounts"] == ["1800"]
+    assert "final" not in json.dumps(checked).replace(FACTS, "")
+    assert checked["facts"] == FACTS

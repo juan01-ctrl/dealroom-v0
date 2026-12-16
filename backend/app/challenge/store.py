@@ -14,7 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from .agreements import Agreements, agreement_view, firm_terms
 from .approval_policy import creator_fingerprint, policy_matches
 from .approvals import ApprovalStore, Conflict, Missing
-from .conditions import close_blocker, same_offer
+from .conditions import close_blocker, same_offer, usage_option
 from .creator_workspace import CreatorWorkspace
 from .deal_sheet import DealSheet, turn_flags, with_turn_flags
 from .grammar.common import current_message_text
@@ -220,10 +220,11 @@ class ChatStore:
             )
             return await cursor.fetchall()
 
-    async def start(self, creator_id, brand_name, message, key):
+    async def start(self, creator_id, brand_name, message, key, *, brand_principal_id=None):
         payload = {"creator_id": creator_id, "brand_name": brand_name, "message": message}
+        scope = f"start:{brand_principal_id}" if brand_principal_id else "start"
         async with self.connection() as connection:
-            replay = await self.replay(connection, "start", key, payload)
+            replay = await self.replay(connection, scope, key, payload)
             if replay:
                 return replay
             if not await (
@@ -232,10 +233,13 @@ class ChatStore:
                 raise Missing
             conversation = uuid4()
             await connection.execute(
-                "INSERT INTO challenge_conversation (id, creator_id, brand_name) VALUES (%s, %s, %s)",
-                (conversation, creator_id, brand_name),
+                """
+                INSERT INTO challenge_conversation (id, creator_id, brand_name, brand_principal_id)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (conversation, creator_id, brand_name, brand_principal_id),
             )
-            return await self.enqueue(connection, conversation, "start", key, payload)
+            return await self.enqueue(connection, conversation, scope, key, payload)
 
     async def add_message(self, conversation_id, message, key):
         scope, payload = str(conversation_id), {"message": message}
@@ -427,7 +431,7 @@ class ChatStore:
         return {"conversation_id": conversation_id, "action_id": action_id}
 
     async def get_conversation(self, connection, conversation_id, *, lock=False):
-        query = "SELECT id, creator_id, brand_name FROM challenge_conversation WHERE id = %s"
+        query = "SELECT id, creator_id, brand_name, brand_principal_id FROM challenge_conversation WHERE id = %s"
         cursor = await connection.execute(query + (" FOR UPDATE" if lock else ""), (conversation_id,))
         result = await cursor.fetchone()
         if result is None:
@@ -562,14 +566,16 @@ class ChatStore:
             ).fetchone()
         return float(row["age"]) if row and row["age"] is not None else None
 
-    async def claim(self):
+    async def claim(self, *, authenticated: bool = False):
         lease = uuid4()
         async with self.connection() as connection:
             cursor = await connection.execute(
                 """
                 WITH picked AS (
-                    SELECT id FROM challenge_job j
-                    WHERE ((j.state = 'queued' AND j.available_at <= now())
+                    SELECT j.id FROM challenge_job j
+                    JOIN challenge_conversation conversation ON conversation.id = j.conversation_id
+                    WHERE (conversation.brand_principal_id IS NOT NULL) = %s
+                      AND ((j.state = 'queued' AND j.available_at <= now())
                         OR (j.state = 'running' AND j.lease_until < now()))
                       -- One turn per conversation at a time, in order: with several workers,
                       -- a second message waits for the first (audit plan 4.1).
@@ -579,7 +585,7 @@ class ChatStore:
                             AND (other.state = 'running'
                                  OR (other.state = 'queued' AND other.sequence < j.sequence))
                       )
-                    ORDER BY j.sequence LIMIT 1 FOR UPDATE SKIP LOCKED
+                    ORDER BY j.sequence LIMIT 1 FOR UPDATE OF j SKIP LOCKED
                 )
                 UPDATE challenge_job j SET state='running', attempts=j.attempts + 1,
                     lease_token=%s, lease_until=now() + interval '120 seconds'
@@ -588,7 +594,7 @@ class ChatStore:
                 RETURNING j.id, j.conversation_id, j.attempts, j.lease_token, c.creator_id, c.brand_name,
                           round(extract(epoch FROM (now() - j.available_at)) * 1000) AS queue_ms
                 """,
-                (lease,),
+                (authenticated, lease),
             )
             action = await cursor.fetchone()
             if action:
@@ -811,10 +817,12 @@ class ChatStore:
                     ),
                     "",
                 )
-                if accepts_standing_usage_offer(text, DealSheet.model_validate(current)) and same_offer(
-                    sheet.get("quote"), current.get("quote")
-                ):
-                    current = current | {"pending_question": None}
+                if (
+                    accepts_standing_usage_offer(text, DealSheet.model_validate(current))
+                    and same_offer(sheet.get("quote"), current.get("quote"))
+                ) or same_offer(sheet.get("quote"), usage_option(current)):
+                    # The standing price, or the paid option the last reply priced in full.
+                    current = current | {"pending_question": None, "usage_option": usage_option(current)}
             if (
                 not source_offer
                 or not current
@@ -823,7 +831,7 @@ class ChatStore:
                 or close_blocker(current, revision_id=source_offer, now=datetime.now(UTC))
                 or not any(
                     same_offer(sheet.get("quote"), current.get(key))
-                    for key in ("quote", "scope_alternative")
+                    for key in ("quote", "scope_alternative", "usage_option")
                 )
             ):
                 await self.finish_reply(
@@ -896,11 +904,22 @@ class ChatStore:
             previous = action.get("previous_deal") or {}
             if close_blocker(sheet) or previous.get("pending_conditions"):
                 return False
-            if previous.get("quote") and not any(
-                same_offer(sheet["quote"], previous.get(key)) for key in ("quote", "scope_alternative")
+            option = usage_option(previous)
+            paid_option = same_offer(sheet["quote"], option) and outcome.get(
+                "source_offer"
+            ) == previous.get("offer_id")
+            if (
+                previous.get("quote")
+                and not paid_option
+                and not any(
+                    same_offer(sheet["quote"], previous.get(key))
+                    for key in ("quote", "scope_alternative")
+                )
             ):
                 return False
-            if (previous.get("pending_question") or {}).get("kind") == "choose_usage":
+            if (previous.get("pending_question") or {}).get(
+                "kind"
+            ) == "choose_usage" and not paid_option:
                 text = next(
                     (row["text"] for row in reversed(action["transcript"]) if row["role"] == "brand"), ""
                 )
@@ -972,7 +991,11 @@ class ChatStore:
     async def owns_lease(self, connection, action):
         await self.get_conversation(connection, action["conversation_id"], lock=True)
         cursor = await connection.execute(
-            "SELECT 1 FROM challenge_job WHERE id=%s AND state='running' AND lease_token=%s FOR UPDATE",
+            """
+            SELECT 1 FROM challenge_job
+            WHERE id=%s AND state='running' AND lease_token=%s AND lease_until > clock_timestamp()
+            FOR UPDATE
+            """,
             (action["id"], action["lease_token"]),
         )
         return await cursor.fetchone() is not None

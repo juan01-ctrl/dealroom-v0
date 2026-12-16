@@ -33,10 +33,11 @@ def test_a_usage_question_is_answered_from_the_quote(conversation):
 def test_a_brand_that_gave_its_budget_is_not_asked_for_it_again(conversation):
     chat = quoted(conversation, " Our budget is USD 900.")
     reply = chat.say("That's too high")
-    assert "900" in reply
     assert not any(phrase in reply for phrase in PITCH), reply
-    # Nothing was conceded: no new figure besides the brand's and the rate.
-    assert chat.snapshot["deal"]["quote"]["total"] == "1200.00"
+    # The first push with a reachable budget earns one step (Pulso, live test), stated in the
+    # reply; the brand's budget is not asked for again.
+    assert chat.snapshot["deal"]["quote"]["total"] == "1150.00"
+    assert "USD 1,150" in reply, reply
 
 
 def test_the_same_push_twice_gets_a_next_step_not_a_loop(conversation):
@@ -47,7 +48,8 @@ def test_the_same_push_twice_gets_a_next_step_not_a_loop(conversation):
     assert "going in circles" not in second
     assert "scope" in second
     assert not any(phrase in first + second for phrase in PITCH)
-    assert chat.snapshot["deal"]["quote"]["total"] == "1200.00"
+    # One step for the first push, none for the second (Pulso, live test).
+    assert chat.snapshot["deal"]["quote"]["total"] == "1150.00"
     assert not guard_violations(chat)
 
 

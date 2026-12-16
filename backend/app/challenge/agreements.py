@@ -552,8 +552,17 @@ class Agreements:
             raise Conflict("An amendment is already open. Continue in that conversation.")
         child = uuid4()
         await connection.execute(
-            "INSERT INTO challenge_conversation (id,creator_id,brand_name,parent_agreement_id) VALUES (%s,%s,%s,%s)",
-            (child, conversation["creator_id"], conversation["brand_name"], old["id"]),
+            """
+            INSERT INTO challenge_conversation (id, creator_id, brand_name, parent_agreement_id, brand_principal_id)
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (
+                child,
+                conversation["creator_id"],
+                conversation["brand_name"],
+                old["id"],
+                conversation["brand_principal_id"],
+            ),
         )
         return await self.chats.enqueue(connection, child, scope, key, payload)
 

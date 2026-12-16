@@ -8,8 +8,8 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .approval_policy import guidance_amount, guidance_note
-from .conditions import close_blocker, same_offer, update_conditions
+from .approval_policy import fingerprint, guidance_amount, guidance_note
+from .conditions import close_blocker, same_offer, update_conditions, usage_option
 from .conflicts import DATED, Conflicts, budget_text, find_conflicts, stated_counts
 from .contract import contract_target
 from .deal_sheet import (
@@ -25,6 +25,7 @@ from .deal_sheet import (
 )
 from .dialog import DECLINE, MAX_ASKS, STANDING_OFFER, YES_OPENER, package_question
 from .drafting import money_values
+from .evidence import comparison_amount, supports_amount
 from .fields import FieldIssue, nonexistent_date
 from .grammar.categories import (
     GENERIC_CATEGORIES,
@@ -60,6 +61,7 @@ from .grammar.intent import (
     looks_like_nonsense,
     objects_to_price,
     rights_transfer,
+    walks_away,
 )
 from .grammar.money import MAX_BRAND_AMOUNT, cash_is_qualified, injected_spans
 from .grammar.numbers import spoken_amounts
@@ -76,6 +78,7 @@ from .reader import (
     event_details,
     merge_fields,
     merge_reading,
+    normalize,
     pending_requirements,
     requirement_stance,
     uncovered_terms,
@@ -338,6 +341,8 @@ def brand_sheet(sheet: dict | None) -> dict | None:
     view.pop("counter_budget_blocked", None)
     # Negotiation flags: whether a final offer was already countered or held.
     view.pop("final_countered", None)
+    view.pop("firm_counter_key", None)
+    view.pop("pushed_back", None)
     view.pop("payment_countered", None)
     view.pop("pending_question", None)
     view.pop("pending_conditions", None)
@@ -521,8 +526,138 @@ PUSHBACK = (
 )
 
 
+def model_act(model_reading) -> str | None:
+    """What the brand does to the offer this turn, as Claude read it.
+
+    Claude reads every turn (READER_MODE=always), so its checked reading decides what the brand
+    means, typos and paraphrases included. None when no model read the whole turn (Qwen's gated
+    turns, a model that timed out): the grammar decides then.
+    """
+    if model_reading is None or not getattr(model_reading, "full_package", False):
+        return None
+    return model_reading.act
+
+
+# The acts that push on our price without naming a new one. A turn Claude read as one of these
+# is never routed as "a question that changes nothing" or as a plain acknowledgment.
+PRICE_ACTS = frozenset({"pushback", "final_offer", "decline_price"})
+
+
+def feedback_kind(source: str, act: str | None = None) -> str | None:
+    """How the brand pushes on a standing price ("can you do better?"), or None.
+
+    With Claude's reading, a push is a push whatever its words ("is there no way to adjust it a
+    bit?"), and a note that only mentions a discount is not one.
+    """
+    if act is None:
+        return budget_feedback(source)
+    pushing = act == "pushback" or states_objection(source, act)
+    return (budget_feedback(source) or "lower") if pushing else None
+
+
+# Acts Claude gives a mixed message by its other half ("Can you send the media kit? That is too
+# high for us." read as a question). One label per turn cannot carry both, so an objection the
+# brand states outright still counts under them; a loose price word ("lower", "discount") does not.
+MIXED_ACTS = frozenset({"question", "info"})
+
+
+def states_objection(source: str, act: str | None) -> bool:
+    """Under a question or info reading, the brand still says outright that the price is too high."""
+    if act not in MIXED_ACTS:
+        return False
+    cleaned = re.sub(
+        r"\b(?:discount code|lower back|c[oó]digo de descuento)\b", "", source, flags=re.IGNORECASE
+    )
+    return objects_to_price(cleaned)
+
+
+def pushes_on_price(source: str, act: str | None = None) -> bool:
+    """The brand objects to our price or asks for a better one ("can you do better?")."""
+    if act in MIXED_ACTS:
+        return states_objection(source, act)
+    if act not in {None, "pushback", "final_offer", "decline_price"}:
+        return False
+    if first_match(r"\b(?:discount code|lower back|c[oó]digo de descuento)\b", source):
+        # Product and campaign language cannot carry the price signal. Other clauses still can.
+        source = re.sub(
+            r"\b(?:discount code|lower back|c[oó]digo de descuento)\b",
+            "",
+            source,
+            flags=re.IGNORECASE,
+        )
+    return bool(
+        first_match(PRICE_PUSH, source)
+        or first_match(
+            r"\b(?:to[o]? hi(?:g|gh)|stre(?:t)?ch for our bu(?:dg|dj)et|"
+            r"(?:adjust|ajustar(?:lo|la)?) (?:it |un )?(?:a bit|poco)|"
+            r"se nos va(?: \w+){0,3} de presupuesto|outside (?:our|the) budget|pricey for us|best (?:price|rate)|"
+            r"(?:lower|better|reduce) (?:the|your|that) (?:rate|price)|"
+            r"(?:discount|descuento) (?:on|en|para)|too pricey|caro)\b",
+            source,
+        )
+        or objects_to_price(source)
+    )
+
+
+def on_price(source: str, act: str | None = None) -> bool:
+    """The brand's objection or no is about the price, so a cheaper package is an answer."""
+    if act is not None:
+        return act in {"pushback", "final_offer", "decline_price"} or states_objection(source, act)
+    return objects_to_price(source)
+
+
+def firm_offer(source: str, act: str | None = None) -> bool:
+    """A last offer ("$900 firm", "that's our final number")."""
+    return act in {None, "final_offer"} and not injected_spans(source) and is_firm_offer(source)
+
+
+def turns_down(source: str, act: str | None = None) -> bool:
+    """A no to the offer, whether or not the brand leaves."""
+    return act in {"decline", "decline_price"} if act is not None else is_refusal(source)
+
+
+def leaves(source: str, act: str | None = None) -> bool:
+    """A no that walks away from the deal ("we'll pass"), not only "that's too high"."""
+    return act in {"decline", "decline_price"} if act is not None else walks_away(source)
+
+
+def withdraws(source: str, act: str | None = None) -> bool:
+    """The brand withdraws its request ("we're cancelling the campaign")."""
+    return act == "withdraw" if act is not None else is_withdrawal(source)
+
+
+def ends_in_words(source: str) -> bool:
+    """The brand's own words end the deal: the second signal an ending needs besides the model."""
+    return is_withdrawal(source) or is_deal_cancellation(source) or is_refusal(source)
+
+
+def cancels(source: str, act: str | None = None) -> bool:
+    """The brand cancels a deal already recorded (an amendment's parent)."""
+    return act == "withdraw" if act is not None else is_deal_cancellation(source)
+
+
+def held_price(sheet, previous, stage, priced_total) -> Decimal:
+    """No new number from the brand: our price for the same package stays where we left it.
+
+    A supported push with a reachable budget earns the single step granted by price_stage.
+    Amendments price only the changes to recorded work.
+    """
+    published = previous.published_price
+    amount = Decimal(published.quote["total"])
+    if stage > published.stage and priced_total < amount and not previous.baseline_frozen:
+        stepped = (priced_total / COUNTER_STEP).to_integral_value(rounding=ROUND_CEILING)
+        amount = min(amount, stepped * COUNTER_STEP)
+        sheet.pushed_back = True
+    return amount
+
+
 def price_stage(
-    terms: Terms, previous: DealSheet | None, changed: set[str], policy: dict, source: str = ""
+    terms: Terms,
+    previous: DealSheet | None,
+    changed: set[str],
+    policy: dict,
+    source: str = "",
+    act: str | None = None,
 ) -> int:
     if not previous or previous.status not in {"quoted", "awaiting_review", "clarifying"}:
         return 0
@@ -579,16 +714,15 @@ def price_stage(
         pressure
         and reachable
         and not injected
+        and "brand_amount" in changed
         and terms.brand_amount
         and Decimal(terms.brand_amount) >= floor
-        and is_firm_offer(source)
+        and firm_offer(source, act)
     ):
         # A final offer the creator's floors allow: the deepest step; the offer rule decides.
         return DEEPEST
     # The brand pushes back on the first quote with a budget it could reach: one step, once.
-    pushback = (
-        stage == 0 and pressure and reachable and not injected and bool(first_match(PUSHBACK, source))
-    )
+    pushback = stage == 0 and pressure and reachable and not injected and pushes_on_price(source, act)
     return min(DEEPEST, stage + int(bool(improvement or pushback)))
 
 
@@ -1272,6 +1406,9 @@ class Pricing:
     retains_first_counter: bool
     # A final offer under the floor, held: the reply offers to take it to the creator.
     held_offer: str | None = None
+    # The step came from the brand pushing back on our price, not from a number it named: the
+    # smaller package keeps the price it was shown.
+    pushed: bool = False
 
 
 def take_last_word(patch: dict, unresolved: set, conflicts: Conflicts) -> None:
@@ -1462,7 +1599,11 @@ def read_budget(source, previous, patch, unresolved, ours, said_before, model_re
     if (
         named
         and named in ours
-        and (objects_to_price(source) or (model_reading is not None and model_reading.act == "decline"))
+        and (
+            objects_to_price(source)
+            or (model_reading is not None and model_reading.act in {"decline", "decline_price"})
+            or model_act(model_reading) in {"pushback", "final_offer"}
+        )
     ):
         # "We can't accept $1,200": the creator's own price, turned down. It is not the
         # brand's offer, so it is not read as one ("1,200 works for the same scope").
@@ -1603,6 +1744,12 @@ def read_turn(
             # period on the deal stands. Asking again every turn would stall the negotiation.
             settled.add("paid_usage_days")
     zero_budget = read_budget(source, previous, patch, unresolved, ours, said_before, model_reading)
+    if candidate := patch.get("brand_amount"):
+        value, quote = candidate
+        if value and not supports_amount(source, value, quote):
+            patch.pop("brand_amount")
+            if patch.get("noncash_description") == (None, quote):
+                patch.pop("noncash_description")
     if (
         previous.terms.deliverables
         and not previous.terms.content_language
@@ -2008,6 +2155,17 @@ def missing_terms(
     return missing
 
 
+def firm_counter_key(terms: Terms, policy: dict, amount: str) -> str:
+    return fingerprint(
+        {
+            "amount": amount,
+            "currency": "USD",
+            "terms": terms.model_dump(mode="json", exclude={"brand_amount"}),
+            "policy": {key: policy.get(key) for key in ("rates", "rules_version", "policy_version")},
+        }
+    )
+
+
 def price(
     source,
     sheet: DealSheet,
@@ -2018,6 +2176,7 @@ def price(
     *,
     first_turn,
     scope_request,
+    act: str | None = None,
 ) -> Pricing:
     """Step 5: price the package and apply the brand's budget, ceilings and floors."""
     held_offer = None
@@ -2026,7 +2185,7 @@ def price(
     if screening.review_category and "category_review" not in reasons:
         reasons.append("category_review")
     stage = price_stage(
-        offered, None if first_turn else previous, set(reading.patch), policy, source=source
+        offered, None if first_turn else previous, set(reading.patch), policy, source=source, act=act
     )
     list_quote = compute_quote(offered, policy, 0)
     # A budget at or above the rate card never earns a discount on top of a premium.
@@ -2060,16 +2219,18 @@ def price(
     if carried and (not scope_request or scope_request.get("usage_choice")):
         deepest = Decimal(compute_quote(offered, policy, DEEPEST)["total"])
         priced_total = min(priced_total, max(list_total - carried, deepest))
-    # The brand's best figure for this same package stays on the table: a later, lower
-    # number never earns a concession the earlier one did not, and is never accepted below it.
     highest = Decimal(previous.highest_brand_amount or "0") if same_package else Decimal(0)
     sheet.highest_brand_amount = money(max(highest, latest)) if max(highest, latest) else None
     if not same_package:
         sheet.concession_anchor = None
         sheet.final_countered = None
+        sheet.firm_counter_key = None
+        sheet.pushed_back = None
     else:
-        # A final offer countered or held stays so while the package does, across turns.
         sheet.final_countered = sheet.final_countered or previous.final_countered
+        sheet.firm_counter_key = previous.firm_counter_key if same_work else None
+        sheet.pushed_back = sheet.pushed_back or previous.pushed_back
+    counter_key = firm_counter_key(offered, policy, terms.brand_amount) if terms.brand_amount else None
     budget = max(latest, highest) if latest else Decimal(0)
     # A figure is a budget for the package it was named for. Measured against that package
     # (not the last quote), it stays stale after the scope grows and then shrinks part-way:
@@ -2114,9 +2275,8 @@ def price(
             # A step back after we met the brand's offer moves nothing.
             amount = ask
         else:
-            firm = is_firm_offer(source)
-            # A final offer is countered once per package; the same figure again is taken.
-            repeated = bool(offered_before) and offer <= offered_before
+            firm = firm_offer(source, act)
+            repeated = counter_key is not None and counter_key == previous.firm_counter_key
             amount = next_ask(
                 list_total,
                 floor_total(offered, policy),
@@ -2125,10 +2285,11 @@ def price(
                 anchor=Decimal(anchor) if anchor else None,
                 firm=firm,
                 deepest=Decimal(compute_quote(offered, policy, DEEPEST)["total"]),
-                countered=repeated or bool(previous.final_countered),
+                countered=repeated,
             )
             if firm and amount > offer:
                 sheet.final_countered = True
+                sheet.firm_counter_key = counter_key
         sheet.concession_anchor = money(offer) if amount < ask else anchor
     elif (
         published
@@ -2138,14 +2299,7 @@ def price(
         and "brand_amount" not in reading.patch
         and not (scope_request or reasons or first_turn)
     ):
-        # No new number: our price for the same package stays where we left it, unless the
-        # brand declares its standing figure final ("that's our final offer") and the floors
-        # allow it.
-        amount = Decimal(published.quote["total"])
-        standing = Decimal(previous.highest_brand_amount or "0")
-        firm = standing and is_firm_offer(source) and not counter_blocked(source, policy)
-        if firm and standing >= floor_total(offered, policy):
-            amount = min(amount, standing)
+        amount = held_price(sheet, previous, stage, priced_total)
 
     # Publish discounts as a single adjustment against the rate-card breakdown.
     quote = list_quote
@@ -2159,8 +2313,9 @@ def price(
     if terms.noncash_description:
         amount = "0.00"
     elif (
-        terms.brand_amount
-        and is_firm_offer(source)
+        "brand_amount" in reading.patch
+        and terms.brand_amount
+        and firm_offer(source, act)
         and Decimal(terms.brand_amount) < floor_total(offered, policy)
     ):
         # Audit plan §5.1: a final offer under the floor is held, never accepted. The price
@@ -2169,11 +2324,12 @@ def price(
         # never does.
         offer = Decimal(terms.brand_amount)
         if offer >= floor_total(offered, policy) * LOWBALL_SHARE:
-            if previous.final_countered and offer <= Decimal(previous.highest_brand_amount or "0"):
+            if same_package and counter_key is not None and counter_key == previous.firm_counter_key:
                 amount = terms.brand_amount
                 reasons.append("below_floor")
             else:
                 sheet.final_countered = True
+                sheet.firm_counter_key = counter_key
                 held_offer = terms.brand_amount
     return Pricing(
         stage,
@@ -2186,6 +2342,7 @@ def price(
         opening_counter,
         retains_first_counter,
         held_offer,
+        bool(sheet.pushed_back),
     )
 
 
@@ -2370,12 +2527,13 @@ def quoted_formats(quote: dict | None) -> set[str]:
     return {line["code"] for line in terms.get("deliverables") or ()}
 
 
-def working_answer(question: str, voice: Voice, formats=()) -> str | None:
-    """The creator's standing answer to a question about how the work is done."""
+def working_answer(question: str, voice: Voice, formats=(), answers=()) -> str | None:
+    """The creator's standing answer to a question about how the work is done, or Claude's
+    checked answer from her data (tools.py)."""
     for topic, pattern in WORKING_TOPICS.items():
         if first_match(pattern, question) and (answer := voice.working_term(topic, formats)):
             return answer
-    return None
+    return tool_answer(question, priced(question, answers))
 
 
 def information_reply(topic, voice, quote, source="", notes=None) -> str:
@@ -2766,11 +2924,71 @@ def only_escalates(source: str) -> bool:
     return bool(re.fullmatch(ESCALATE_ONLY, re.sub(r"[¿?¡!.,]", " ", text).strip()))
 
 
+def tool_answer(question: str, answers) -> str | None:
+    """Code's answer from the creator's data (tools.py) to this question, if any. The quote must
+    be most of the question: a short quote ("her rate") never lends its answer to another one."""
+    asked = normalize(question).strip(" ?¿")
+    for quote, answer in answers:
+        quoted = normalize(quote).strip(" ?¿")
+        if quoted and (quoted == asked or (quoted in asked and 2 * len(quoted) >= len(asked))):
+            return answer
+    return None
+
+
+def priced(question: str, answers):
+    """A question about price or room on it is never answered from her profile: the lowest-price
+    and pricing paths answer it."""
+    return () if first_match(LOWEST_PRICE, question) or first_match(PRICE_PUSH, question) else answers
+
+
 def model_questions(model_reading) -> dict:
     """What the model read the brand as asking, for ``cover_questions``."""
     if not model_reading:
-        return {"model_topics": (), "price_quotes": ()}
-    return {"model_topics": model_reading.question_topics, "price_quotes": model_reading.price_quotes}
+        return {"model_topics": (), "price_quotes": (), "tool_answers": ()}
+    return {
+        "model_topics": model_reading.question_topics,
+        "price_quotes": model_reading.price_quotes,
+        "tool_answers": model_reading.answers,
+    }
+
+
+def asks_for_media_kit(question: str) -> bool:
+    return bool(
+        first_match(r"\b(?:send|share|enviar|mandar|compartir)\b", question)
+        and first_match(r"\b(?:media kit|kit de prensa)\b", question)
+    )
+
+
+def compact_reply(source: str, prior: DealSheet, outcome: dict, voice: Voice) -> str:
+    reply = outcome.get("reply") or ""
+    if (
+        not prior.quote
+        or outcome.get("candidate")
+        or outcome.get("accept")
+        or outcome.get("fixed_reply")
+        or outcome["sheet"].get("status") != "quoted"
+        or not pushes_on_price(source)
+        or not any(asks_for_media_kit(question) for question, _ in question_sentences(source))
+    ):
+        return reply
+    quote = outcome["sheet"].get("quote") or {}
+    before, after = prior.quote["total"], quote.get("total")
+    if after and Decimal(after) < Decimal(before) and same_offer(prior.quote, quote | {"total": before}):
+        new_price = voice.usd(after)
+        return voice.pick(
+            f"I can bring the same package to {new_price}.",
+            f"Puedo ajustar el mismo paquete a {new_price}.",
+        )
+    return reply
+
+
+def question_answer(question, voice, quote, tool_answers, source, reply):
+    if reply and pushes_on_price(source) and asks_for_media_kit(question):
+        return voice.pick(
+            "I don't have a media kit to send here.",
+            "No tengo un media kit para mandar desde acá.",
+        )
+    return working_answer(question, voice, quoted_formats(quote), tool_answers)
 
 
 def cover_questions(
@@ -2782,6 +3000,7 @@ def cover_questions(
     answered=None,
     model_topics=(),
     price_quotes=(),
+    tool_answers=(),
     quote=None,
     declined=False,
     escalated=False,
@@ -2821,13 +3040,12 @@ def cover_questions(
             answered_here.add(question)
             continue
         if (escalated and first_match(ASK_CREATOR, question)) or only_escalates(question):
-            # "Can you ask Tomás?": the reply says the request was passed to him, or asks what to
-            # pass. A request to escalate is not a question for the creator, so the model's
-            # topic must not note it again as "your other question" (it did in a retest).
+            # "Can you ask Tomás?": the reply passes it on or asks what to pass. It is no question
+            # for the creator, so the model's topic must not note it again (it did in a retest).
             answered_here.add(question)
             continue
-        if working := working_answer(question, voice, quoted_formats(quote)):
-            # The creator's working terms answer it: nothing to note, nothing to defer.
+        if working := question_answer(question, voice, quote, tool_answers, source, reply):
+            # Her working terms or her data (tools.py) answer it: nothing to note or defer.
             if working not in reply and working not in working_answers:
                 working_answers.append(working)
             answered_here.add(question)
@@ -3069,22 +3287,18 @@ def quote_reply(
         and not names_other_amount(source, quote["total"])
     ):
         return voice.recap(offered, quote["total"], confirmed=True, notes=sheet.brief_notes)
-    if (
-        previous_quote
-        and unchanged
-        and pushback
-        and not terms.brand_amount
-        and not (breakdown or recap)
-        and quote["total"] == previous_quote.get("total")
-    ):
-        # The budget is asked for once; a second objection with no number gets the next step.
-        total = voice.usd(quote["total"])
-        said = last_reply or ""
-        if voice.invite_budget(total, again=True) in said:
-            return voice.rate_stays(total)
-        if "I hear you." in said or "Entiendo." in said or voice.invite_budget(total) in said:
-            return voice.invite_budget(total, again=True)
-        return voice.price_objection(total, offered, cheaper_options(offered, policy))
+    if previous_quote and unchanged and pushback and not (breakdown or recap):
+        if again := pushed_again(voice, sheet, offered, quote, previous_quote, last_reply):
+            return again
+        if not terms.brand_amount and quote["total"] == previous_quote.get("total"):
+            # The budget is asked for once; a second objection with no number gets the next step.
+            total = voice.usd(quote["total"])
+            said = last_reply or ""
+            if voice.invite_budget(total, again=True) in said:
+                return voice.rate_stays(total)
+            if "I hear you." in said or "Entiendo." in said or voice.invite_budget(total) in said:
+                return voice.invite_budget(total, again=True)
+            return voice.price_objection(total, offered, cheaper_options(offered, policy))
     if breakdown:
         detail = voice.breakdown(brand_quote(quote))
         if previous_quote and unchanged:
@@ -3394,7 +3608,16 @@ def usage_choice_turn(source: str, prior: DealSheet, args, kwargs) -> dict | Non
         )
         selected = {"terms": offered, "displayed_total": paid_total, "usage_choice": True}
         kwargs = kwargs | {"previous": cleared.model_dump(mode="json"), "scope_request": selected}
-        return read_and_price(*args, **kwargs)
+        outcome = read_and_price(*args, **kwargs)
+        if (
+            named_paid
+            and outcome["sheet"].get("status") == "quoted"
+            and same_offer(outcome["sheet"].get("quote"), usage_option(prior.model_dump(mode="json")))
+        ):
+            # "Deal at $2,370" names the paid option our last reply priced, terms and total:
+            # the brand has seen exactly what it accepts, as with the smaller package.
+            outcome |= {"accept": True, "published_option": True, "source_offer": prior.offer_id}
+        return outcome
     keep = organic or closing
     lapsed = not keep and question.asked >= MAX_ASKS
     if keep or lapsed:
@@ -3539,10 +3762,47 @@ def retired_proposal_turn(source: str, prior: DealSheet, outcome: dict, policy: 
     }
 
 
+def resume_paused(prior: DealSheet, source: str, policy: dict, now: datetime) -> dict | None:
+    if (
+        not prior.paused
+        or injected_spans(source)
+        or not first_match(
+            r"^\s*(?:we(?:['’]d| would) like to resume|let['’]s resume|"
+            r"let['’]s pick this back up|queremos retomar)[.!]?\s*$",
+            source,
+        )
+    ):
+        return None
+    voice = Voice(policy, prior.reply_language or "en")
+    expired = prior.valid_until and datetime.fromisoformat(prior.valid_until) <= now
+    if prior.status != "quoted" or not prior.quote or not prior.valid_until:
+        reply = voice.pick(
+            "We can pick this back up. What would you like to discuss?",
+            "Podemos retomar. ¿Qué les gustaría conversar?",
+        )
+    elif expired:
+        reply = voice.pick(
+            "We can pick this back up. The offer expired, so we’ll need a fresh quote.",
+            "Podemos retomar. La oferta venció, así que necesitamos una nueva cotización.",
+        )
+    else:
+        reply = voice.pick(
+            "We can pick this back up. The offer is still available.",
+            "Podemos retomar. La oferta sigue vigente.",
+        )
+    return result(prior.model_copy(update={"paused": None}), prior.status, reply, tier=prior.tier) | {
+        "preserve_offer": True,
+        "fixed_reply": True,
+    }
+
+
 def negotiate(*args, **kwargs):
     """Apply brand restrictions even on early returns and preserved offers."""
     prior = DealSheet.model_validate(kwargs.get("previous") or {})
     source = current_message_text(args[0])
+    now = args[3] if len(args) > 3 else kwargs["now"]
+    if resumed := resume_paused(prior, source, args[2], now):
+        return resumed
     pending, cleared = update_conditions(
         prior.pending_conditions,
         source,
@@ -3558,7 +3818,6 @@ def negotiate(*args, **kwargs):
     sheet.pop("pending_conditions", None)
     if sheet.get("status") in {"withdrawn", "declined"}:
         return outcome
-    now = args[3] if len(args) > 3 else kwargs["now"]
     if outcome.get("accept") and prior.valid_until and datetime.fromisoformat(prior.valid_until) <= now:
         voice = Voice(args[2], sheet.get("reply_language") or "en")
         reply = voice.pick(
@@ -3576,7 +3835,11 @@ def negotiate(*args, **kwargs):
         revised_price(sheet, outcome["accept_amount"])
     quote = sheet.get("quote")
     revised = quote and not same_offer(quote, prior.quote)
-    alternative = outcome.get("accept") and same_offer(quote, prior.scope_alternative)
+    # An option our last reply priced in full (the smaller package, the paid usage) is not a
+    # revision the brand has not seen: naming it closes it.
+    alternative = outcome.get("accept") and (
+        same_offer(quote, prior.scope_alternative) or outcome.get("published_option")
+    )
     if (
         revised
         and not alternative
@@ -3894,7 +4157,7 @@ def read_and_price(
         outcome["reply"], noted = cover_questions(
             source,
             voice,
-            outcome["reply"] or "",
+            compact_reply(source, prior, outcome, voice),
             # Held now, or still with the creator from an earlier turn.
             held=bool(held) or outcome["sheet"].get("status") == "awaiting_review",
             answered=outcome.get("answered_topic"),
@@ -4065,7 +4328,7 @@ WHY_HELD = (
 )
 
 
-def review_stands(source: str, diff: TermDiff, prior: DealSheet) -> bool:
+def review_stands(source: str, diff: TermDiff, prior: DealSheet, act: str | None = None) -> bool:
     """Policy step: this brand turn leaves the offer under review exactly as the creator has it.
 
     A new term, another amount, a term nobody could read, a no, or leaving the deal are changes:
@@ -4075,9 +4338,9 @@ def review_stands(source: str, diff: TermDiff, prior: DealSheet) -> bool:
         diff.new
         or diff.unreadable
         or diff.compensation_changed
-        or is_withdrawal(source)
-        or is_refusal(source)
-        or (prior.baseline_frozen and is_deal_cancellation(source))
+        or withdraws(source, act)
+        or turns_down(source, act)
+        or (prior.baseline_frozen and cancels(source, act))
     )
 
 
@@ -4167,6 +4430,18 @@ class Turn:
         return f"{reply.rstrip()}\n\n{notes}"
 
 
+def pushback_step_open(turn: Turn) -> bool:
+    """Whether this turn's push on our price earns the one step `price_stage` grants per package."""
+    prior = turn.prior
+    published = prior.published_price
+    if not (published and published.quote) or prior.status != "quoted" or prior.baseline_frozen:
+        # An amendment prices only what it adds to a recorded deal: no room to push on.
+        return False
+    act = model_act(turn.model_reading)
+    stage = price_stage(prior.terms, prior, set(), turn.policy, source=turn.source, act=act)
+    return stage > published.stage
+
+
 def standing_offer_reply(turn: Turn):
     """An offer is on the table and the turn changes nothing: answer it and leave the offer."""
     source, prior, diff, voice = turn.source, turn.prior, turn.diff, turn.voice
@@ -4177,6 +4452,30 @@ def standing_offer_reply(turn: Turn):
     )
     preserve = turn.preserve
     if not (scope_request or requirements) and prior.status in {"quoted", "awaiting_review"}:
+        act = model_act(turn.model_reading)
+        if pushback_step_open(turn) and not leaves(source, act):
+            return None
+        if (
+            prior.status == "quoted"
+            and not (diff.new or diff.compensation_changed)
+            and "?" not in source
+            and first_match(r"^\s*(?:quick note|just a heads-up|solo para avisar)\s*[:—-]", source)
+        ):
+            return preserve(voice.pick("Thanks for the heads-up.", "Gracias por avisar.")) | {
+                "fixed_reply": True
+            }
+        if (
+            prior.status == "quoted"
+            and not (diff.new or diff.compensation_changed or "?" in source)
+            and (comparison := comparison_amount(source))
+        ):
+            amount = f"USD {comparison:,.2f}".removesuffix(".00")
+            question = voice.pick(
+                f"Is {amount} your budget for this package, or are you sharing it as a comparison?",
+                f"¿{amount} es su presupuesto para este paquete o lo mencionan como referencia?",
+            )
+            if turn.last_reply != question:
+                return preserve(question) | {"fixed_reply": True}
         topic = information_topic(source)
         ack = acknowledgment_language(source)
         if (
@@ -4196,10 +4495,21 @@ def standing_offer_reply(turn: Turn):
         # the question is covered alongside it (cover_questions), never in its place. A
         # deliverable named in the question ("are the 3 Stories included?") is what it asks about.
         if topic and not (set(diff.new) - {"deliverables"} or diff.compensation_changed):
+            answers = model_questions(turn.model_reading)["tool_answers"]
+            found = [
+                answer
+                for question, _ in question_sentences(source)
+                if (answer := tool_answer(question, answers))
+            ]
+            if topic in {"media", "media_followup"} and found:
+                # The creator's own data answers it (tools.py): nothing to note for her.
+                return preserve(" ".join(dict.fromkeys(found))) | {"answered_topic": topic}
             return preserve(information_reply(topic, voice, prior.quote, source, prior.brief_notes)) | {
                 "answered_topic": topic
             }
-        if prior.status == "awaiting_review" and review_stands(source, diff, prior):
+        if prior.status == "awaiting_review" and review_stands(
+            source, diff, prior, model_act(turn.model_reading)
+        ):
             # The offer is with the creator, and that is a fact about the deal: a message that
             # changes nothing ("ok", "any update?", a side question) leaves it there. Re-pricing
             # the turn from its own words would put the earlier price back on the table and
@@ -4208,8 +4518,13 @@ def standing_offer_reply(turn: Turn):
             if bare_why(source) or first_match(WHY_HELD, source):
                 return preserve(voice.why_held(reasons))
             return preserve(voice.review_pending(again=prior.said("review_pending")))
-        if prior.quote and not is_withdrawal(source):
-            if feedback := budget_feedback(source):
+        act = model_act(turn.model_reading)
+        if prior.quote and not withdraws(source, act):
+            if pushback_step_open(turn) and not leaves(source, act):
+                # The first push on our price with a reachable budget earns a step: it is
+                # priced below, not answered with a request for a final number or a goodbye.
+                return None
+            if feedback := feedback_kind(source, act):
                 budget = prior.terms.brand_amount
                 reviewable = budget is not None and Decimal(budget) >= LOWBALL_SHARE * Decimal(
                     prior.quote["total"]
@@ -4221,12 +4536,16 @@ def standing_offer_reply(turn: Turn):
                     budget=budget,
                     reviewable=reviewable,
                 )
-                if said == turn.last_reply and budget is not None:
-                    # The same push twice: the next step, not the same sentences again.
-                    said = voice.price_feedback_again(prior.quote["total"], budget, reviewable)
+                if budget is not None and turn.last_reply:
+                    # The same push again: the next step, not the same sentences once more.
+                    again = voice.price_feedback_again(prior.quote["total"], budget, reviewable)
+                    if said == turn.last_reply:
+                        said = again
+                    elif again in turn.last_reply:
+                        said = voice.price_feedback_holding(prior.quote["total"], budget)
                 return preserve(said)
-            if is_refusal(source):
-                smaller = fitting_alternative(prior) if objects_to_price(source) else None
+            if turns_down(source, act):
+                smaller = fitting_alternative(prior) if on_price(source, act) else None
                 return preserve(voice.refused(prior.terms, smaller))
             if ack and not grammar_target:
                 return preserve(voice.acknowledgment())
@@ -4353,7 +4672,14 @@ def published_offer_reply(turn: Turn):
         if unchanged and "brand_amount" not in reading.patch and only_escalates(source):
             # "Please ask Lucía." with nothing to ask her: find out what to take to her.
             return preserve(voice.ask_what_to_pass())
-        if unchanged and "brand_amount" not in reading.patch and asks_without_changing(source):
+        act = model_act(turn.model_reading)
+        pushing = pushback_step_open(turn) or act in PRICE_ACTS or states_objection(source, act)
+        if (
+            unchanged
+            and "brand_amount" not in reading.patch
+            and not pushing
+            and asks_without_changing(source)
+        ):
             # Questions that change nothing: the reply is their answers (cover_questions), never
             # the rate restated as filler.
             return preserve("") | {"questions_only": True}
@@ -4414,18 +4740,25 @@ def ending_reply(turn: Turn):
     # A plain no while a question is open ("Not interested then, thanks.") ends the request too;
     # a bare "No." may just answer the question, so it does not.
     bare_no = re.fullmatch(r"\W*(?:no|nope)\W*", source, re.IGNORECASE)
-    cancelling = not first_turn and prior.baseline_frozen and is_deal_cancellation(source)
+    act = model_act(turn.model_reading)
+    cancelling = not first_turn and prior.baseline_frozen and cancels(source, act)
     if (
-        is_withdrawal(source)
+        (withdraws(source, act) and (not first_turn or ends_in_words(source)))
         or cancelling
         or (
             not first_turn
             # A no to the package question declines the package, not the deal.
             and reading.package_exit != "no"
             and (prior.status == "awaiting_review" or (prior.status == "clarifying" and not bare_no))
-            and is_refusal(source)
+            and turns_down(source, act)
         )
     ):
+        if act is not None and not first_turn and not ends_in_words(source):
+            # Ending is final: the conversation takes no more messages. Claude's reading alone
+            # ("we'll circle back on this one") says goodbye and leaves the offer where it is.
+            pause = turn.preserve(voice.left_open(amendment=prior.baseline_frozen))
+            pause["sheet"]["paused"] = True
+            return pause | {"fixed_reply": True}
         if cancelling:
             # Only the creator can release a signed deal: flag it and keep the agreement.
             flagged = sheet.model_copy(update={"cancel_requested": True})
@@ -4784,7 +5117,7 @@ def questions_reply(turn: Turn, missing: list, stop):
             for line in sheet.terms.deliverables
             if rate_for(policy, line.code)
         ] or [(code, rate_for(policy, code)[0]) for code in policy["rates"] if menu_priced]
-        objection = bool(first_match(PUSHBACK, source)) or objects_to_price(source)
+        objection = pushes_on_price(source, model_act(turn.model_reading))
         price_asked = price_asked or objection
         # Only the date or the language missing: neither changes the price, so the package
         # is priced now instead of a rate per unit.
@@ -4858,6 +5191,7 @@ def quoted_reply(turn: Turn, screening):
         policy,
         first_turn=first_turn,
         scope_request=scope_request,
+        act=model_act(model_reading),
     )
     # Step 6: exceptions go to the creator unless they already approved this exact package.
     previous_quote = prior.quote or (prior.published_price.quote if prior.published_price else {})
@@ -4910,7 +5244,7 @@ def quoted_reply(turn: Turn, screening):
         )
         and not asks_if_bot(source),
         diff=diff,
-        pushback=bool(first_match(PUSHBACK, source)) or objects_to_price(source),
+        pushback=pushes_on_price(source, model_act(model_reading)),
         last_reply=last_reply,
         source=source,
         # A question about the terms is answered, never read as an unclear change.
@@ -4922,7 +5256,7 @@ def quoted_reply(turn: Turn, screening):
     if fit_note:
         reply = after_opener(reply, fit_note, voice, first_turn)
     if pricing.held_offer:
-        reply = f"{reply} {voice.take_to_creator(pricing.held_offer, firm=is_firm_offer(source))}"
+        reply = f"{reply} {voice.take_to_creator(pricing.held_offer, firm=firm_offer(source, model_act(model_reading)))}"
     if screening.payment_counter:
         reply = f"{reply} {voice.payment_standard(screening.payment_counter, screening.offered.payment_days)}"
     if sheet.pending_requirements:
@@ -5162,6 +5496,23 @@ def cheaper_options(terms: Terms, policy: dict, limit: int = 2) -> list[dict]:
     return options[:limit]
 
 
+def pushed_again(voice, sheet, offered, quote, previous_quote, last_reply=None) -> str | None:
+    """A push after the one it earned a step: ask for the brand's final number or a smaller
+    scope, instead of restating the same price."""
+    budget = sheet.terms.brand_amount
+    if not (sheet.pushed_back and budget and Decimal(budget) < Decimal(quote["total"])):
+        return None
+    if quote["total"] != previous_quote.get("total"):
+        return None
+    reply = voice.price_feedback_again(quote["total"], budget, True)
+    if last_reply and reply in last_reply:
+        # A third push: the same two choices in other words, never the same message twice.
+        reply = voice.price_feedback_holding(quote["total"], budget)
+    if sheet.scope_alternative:
+        reply += " " + voice.alternative(offered, sheet.scope_alternative)
+    return reply
+
+
 def alternative_stage(pricing: "Pricing", quote: dict, offered: Terms, policy: dict) -> int:
     """The concession stage the smaller package is priced at.
 
@@ -5169,7 +5520,10 @@ def alternative_stage(pricing: "Pricing", quote: dict, offered: Terms, policy: d
     holds the price, so it never cheapens the alternative either (live test, USD 1,200 to 1,135).
     """
     discounted = Decimal(quote["total"]) < Decimal(compute_quote(offered, policy, 0)["total"])
-    return pricing.stage if discounted and not pricing.first_counter else 0
+    if not discounted or pricing.first_counter:
+        return 0
+    # The step a push on the full package earned is not a discount on the smaller one.
+    return max(0, pricing.stage - int(pricing.pushed))
 
 
 def scope_alternative(terms: Terms, policy: dict, stage: int, budget: Decimal, *, premium=Decimal(0)):

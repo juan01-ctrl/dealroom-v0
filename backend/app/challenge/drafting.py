@@ -12,7 +12,7 @@ only picks a courtesy prefix ("warm", "brief", "original") still can, once per c
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
@@ -47,6 +47,8 @@ class DraftRequest:
     # The format codes on the deal, for the check only: a reply may name these and no others.
     # Empty when unknown, and then formats are not checked.
     offered: tuple = ()
+    # A rewrite: the reply that was rejected and why, so the writer fixes that and nothing else.
+    feedback: tuple = ()
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,7 @@ class Written:
 
     reply: str
     verified: bool
+    problem: str = ""
 
 
 @dataclass(frozen=True)
@@ -300,7 +303,13 @@ def check_full(text: str, request: "DraftRequest") -> str | None:
     # The reply speaks to the brand ("you", "ustedes"), never about it (R04: "The brand offered").
     if THIRD_PERSON.search(reply) and not THIRD_PERSON.search(facts):
         return "third_person"
-    if FORBIDDEN.search(reply) or FLOOR_HINT.search(reply) or STATS.search(reply):
+    # A stat is allowed only when the facts state it (her followers, read from her profile).
+    stats = {" ".join(m.lower().split()) for m in STATS.findall(reply)}
+    if (
+        FORBIDDEN.search(reply)
+        or FLOOR_HINT.search(reply)
+        or stats - {" ".join(m.lower().split()) for m in STATS.findall(facts)}
+    ):
         return "forbidden"
     brand = money_values(request.brand_message)
     said = money_values(reply)
@@ -339,6 +348,35 @@ def check_full(text: str, request: "DraftRequest") -> str | None:
     if reply in earlier:
         return "repeated"
     return None
+
+
+# What each of code's checks means, said to the writer on its one rewrite.
+CHECK_HINTS = {
+    "length": "the reply is too short or far longer than the facts",
+    "greeting": "it opens with a greeting; the greeting is added for you",
+    "language": "it is not in the language of the facts",
+    "third_person": "it talks about the brand in the third person; speak to them as 'you'",
+    "forbidden": "it has a link, an email, a follower stat or a hint of a minimum price",
+    "new_amount": "it names an amount that is not in the facts or the brand's message",
+    "missing_amount": "it leaves out an amount that the facts state",
+    "missing_date": "it leaves out a date that the facts state",
+    "missing_question": "the facts ask a question and the reply does not ask it",
+    "new_question": "it asks a question the facts do not ask",
+    "new_business": "it adds a business term (exclusivity, usage, payment, rights) not in the facts",
+    "missing_condition": "it drops a condition the facts state",
+    "lost_negation": "it drops a 'not' or 'no' the facts state, which flips the meaning",
+    "false_denial": "it says something is missing that the facts state",
+    "new_format": "it names a content format that is not on the deal",
+    "repeated": "it repeats an earlier message word for word",
+}
+
+
+def written_problem(choice: "Written", request: DraftRequest) -> str | None:
+    """Why a whole written reply cannot be sent: the fact check's verdict, then code's checks."""
+    if not choice.verified:
+        return f"unverified: {choice.problem}".rstrip(": ")
+    reason = check_full(choice.reply, request)
+    return f"{reason}: {CHECK_HINTS[reason]}" if reason in CHECK_HINTS else reason
 
 
 def draft_request(
@@ -380,13 +418,16 @@ async def draft_reply(
     try:
         async with asyncio.timeout(seconds):
             choice = await drafter(request)
+            if isinstance(choice, Written) and (reason := written_problem(choice, request)):
+                # One rewrite, told what was wrong. A reply that still fails sends the template:
+                # the checks never loosen, the writer only gets a second chance to meet them.
+                retry = replace(request, feedback=(choice.reply, reason))
+                choice = await drafter(retry)
     except Exception as error:  # noqa: BLE001 - any drafting failure falls back to the template.
         return DraftResult(request.template, "template", f"error:{type(error).__name__}")
     if isinstance(choice, Written):
-        if not choice.verified:
-            return DraftResult(request.template, "template", "unverified")
-        if reason := check_full(choice.reply, request):
-            return DraftResult(request.template, "template", reason)
+        if reason := written_problem(choice, request):
+            return DraftResult(request.template, "template", reason.split(":", 1)[0])
         return DraftResult(choice.reply.strip(), "model")
     if reason := check_draft(choice, request):
         return DraftResult(request.template, "template", reason)

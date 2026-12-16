@@ -28,6 +28,7 @@ from .guard import check_turn, guard_mode, same_reply
 from .negotiation import ScopedOffer, negotiate, scoped_guidance
 from .reader import validate_read, wants_model_read
 from .sender import greet_sender
+from .turn_budget import TurnBudget, active_budget
 from .turn_log import (
     FAILED,
     HELD,
@@ -403,10 +404,45 @@ class TurnGraph:
             return None, perf_counter() - started, {"error": type(error).__name__}
         reading = self.checked_read(state, policy, source_text, raw)
         returned = {"raw": raw}
+        if reading is not None and reading.open_questions:
+            reading.answers, returned["answers"] = await self.tool_answers(
+                state, policy, reading.open_questions, started
+            )
+            # Kept with the raw read: a reading rebuilt from it later (prepare) keeps them.
+            returned["tool_answers"] = [list(pair) for pair in reading.answers]
         if reading is None or not raw:
             # Malformed output arrives as {}: the model answered, but nothing usable was read.
             returned["error"] = "InvalidRead"
         return reading, perf_counter() - started, returned
+
+    async def tool_answers(self, state, policy, questions, started):
+        """Claude's answers to the brand's questions from read-only lookups, checked by code.
+
+        Only with Claude (``reader.answerer``) and only when the turn has time left. Any failure
+        answers nothing: the questions are then noted for the creator as before.
+        """
+        answerer = getattr(self.reader, "answerer", None)
+        remaining = (
+            TURN_MODEL_BUDGET_SECONDS
+            - state.get("model_seconds", 0)
+            - DRAFT_RESERVE_SECONDS
+            - (perf_counter() - started)
+        )
+        if answerer is None or remaining < 5:
+            return [], None
+        previous = state.get("previous_deal") or {}
+        language = previous.get("reply_language") or state["interpretation"].get("language") or "en"
+        try:
+            async with asyncio.timeout(min(INFERENCE_TIMEOUT_SECONDS, remaining)):
+                answers = await answerer(
+                    questions[:4], policy=policy, quote=previous.get("quote"), language=language
+                )
+        except Exception as error:  # noqa: BLE001 - an optional lookup never breaks the turn.
+            logger.warning(
+                "Tool answers for %s unavailable (%s)", state.get("action_id"), type(error).__name__
+            )
+            return [], {"error": type(error).__name__}
+        return answers, {"asked": len(questions), "kept": len(answers)}
 
     def checked_read(self, state, policy, source_text, raw):
         reading = validate_read(
@@ -415,6 +451,7 @@ class TurnGraph:
             policy.get("rates", {}),
             today=datetime.now(UTC).date(),
             current_items=((state.get("previous_deal") or {}).get("terms") or {}).get("deliverables"),
+            trusted=getattr(self.reader, "mode", "always") == "always",
         )
         if reading is not None:
             reading.full_package = getattr(self.reader, "mode", "always") == "always"
@@ -560,6 +597,8 @@ class TurnGraph:
                     if "raw" in returned
                     else None
                 )
+                if reading is not None:
+                    reading.answers = [tuple(pair) for pair in returned.get("tool_answers") or ()]
             else:
                 reading, seconds, returned = await self.model_read(state, policy, source["text"])
                 spent += seconds
@@ -964,22 +1003,45 @@ async def run_graph(graph, payload, config, announce=None, **options):
     The result matches ``ainvoke``'s: the last values, with ``__interrupt__`` when the turn
     paused for the creator.
     """
-    latest, interrupts, phase = None, [], None
-    async for mode, chunk in graph.astream(
-        payload, config, stream_mode=["tasks", "updates", "values"], **options
-    ):
-        if mode == "tasks" and "input" in chunk:
-            step = PHASES.get(chunk["name"])
-            if announce is not None and step is not None and step != phase:
-                phase = step
-                await announce(step)
-        elif mode == "updates" and isinstance(chunk, dict) and "__interrupt__" in chunk:
-            interrupts.extend(chunk["__interrupt__"])
-        elif mode == "values":
-            latest = chunk
-    if interrupts:
-        return {**(latest or {}), "__interrupt__": interrupts}
-    return latest
+    budget = active_budget.get()
+    async with asyncio.timeout(budget.remaining() if budget else None):
+        latest, interrupts, phase = None, [], None
+        async for mode, chunk in graph.astream(
+            payload, config, stream_mode=["tasks", "updates", "values"], **options
+        ):
+            if mode == "tasks" and "input" in chunk:
+                step = PHASES.get(chunk["name"])
+                if announce is not None and step is not None and step != phase:
+                    phase = step
+                    await announce(step)
+            elif mode == "updates" and isinstance(chunk, dict) and "__interrupt__" in chunk:
+                interrupts.extend(chunk["__interrupt__"])
+            elif mode == "values":
+                latest = chunk
+        if interrupts:
+            return {**(latest or {}), "__interrupt__": interrupts}
+        return latest
+
+
+def blocked_action(action):
+    if action.get("attempts", 1) > 3:
+        return FAILED, {"type": "AttemptsExhausted", "terminal": True}
+    return None
+
+
+def log_unexpected_turn_error(action, error, *, production: bool):
+    if production:
+        logger.error("Chat turn %s failed unexpectedly (%s)", action["id"], type(error).__name__)
+    else:
+        logger.exception("Chat turn %s failed unexpectedly", action["id"])
+
+
+async def claim_turn(store, runtime):
+    if not runtime or not runtime.get("production"):
+        return await store.claim()
+    if runtime.get("publication_mode") == "autonomous":
+        return await store.claim(authenticated=True)
+    return None
 
 
 async def process_one(store, graph, runtime=None):
@@ -988,7 +1050,8 @@ async def process_one(store, graph, runtime=None):
     Nothing a turn raises escapes: transient errors retry, anything else ends the turn with a
     holding reply to the brand, a failed state in the creator's inbox and a logged trace.
     """
-    action = await store.claim()
+    action = await claim_turn(store, runtime)
+    production = bool(runtime and runtime.get("production"))
     if action is None:
         return False
     started = perf_counter()
@@ -1000,10 +1063,11 @@ async def process_one(store, graph, runtime=None):
             await record_phase(action, phase)
 
     state = result = failure = None
+    budget_token = active_budget.set(TurnBudget() if production else None)
     try:
-        if action.get("attempts", 1) > 3:
+        if blocked := blocked_action(action):
             await give_up(store, action, terminal=True)
-            result, failure = FAILED, {"type": "AttemptsExhausted", "terminal": True}
+            result, failure = blocked
             return True
         saved = await graph.aget_state(config) if graph.checkpointer else None
         # A turn the guard blocked ended with no reply to send. Retrying it means working the
@@ -1097,9 +1161,9 @@ async def process_one(store, graph, runtime=None):
             "terminal": terminal,
             "message": str(error)[:300],
         }
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - quarantine unexpected turn failures.
         # Code errors (TypeError, AttributeError…) do not fix themselves on retry.
-        logger.exception("Chat turn %s failed unexpectedly", action["id"])
+        log_unexpected_turn_error(action, error, production=production)
         await give_up(store, action, terminal=True)
         result = FAILED
         failure = {
@@ -1110,6 +1174,7 @@ async def process_one(store, graph, runtime=None):
             "message": str(error)[:300],
         }
     finally:
+        active_budget.reset(budget_token)
         processing_ms = (perf_counter() - started) * 1000
         logger.info(
             "Chat turn %s attempt=%s queue_ms=%s processing_ms=%.1f",
