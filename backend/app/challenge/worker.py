@@ -17,6 +17,7 @@ from .models import (
 )
 from .notify import JOBS
 from .store import ChatStore
+from .tools import model_answerer
 from .turn_log import runtime_info
 from .workflow import INFERENCE_TIMEOUT_SECONDS, build_graph, process_one
 
@@ -68,6 +69,9 @@ def model_checks(client, provider: str, model: str, api_key: str | None):
             # decides whether the turn is a yes, and the grammar reads a turn it could not.
             reader.contract = model_contract_reader(client, provider, model, api_key=api_key)
             reader.contract_mode = contract_mode
+        if provider == "claude" and os.getenv("TOOL_ANSWERS", "on") != "off":
+            # Questions about the creator are answered from read-only lookups (tools.py).
+            reader.answerer = model_answerer(client, model, api_key=api_key)
     mode = judging_mode(provider, os.getenv("JUDGE_MODE"))
     if mode != "off":
         judge = model_judge(client, provider, os.getenv("JUDGE_MODEL", model), api_key=api_key)

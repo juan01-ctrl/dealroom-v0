@@ -29,7 +29,7 @@ class Conversation:
 
     # The brand's side.
 
-    def say(self, text, *, reading=None, interpretation=None):
+    def say(self, text, *, reading=None, interpretation=None, answerer=None):
         """Send one brand message, run its turn and return the agent's reply.
 
         ``reading`` is what the model would return for this message; without it the turn runs
@@ -49,7 +49,7 @@ class Conversation:
         assert response.status_code == 202, response.text
         self.id = self.id or response.json()["conversation_id"]
         sent = len(self.agent_messages)
-        self.work(reading, interpretation)
+        self.work(reading, interpretation, answerer)
         answers = self.agent_messages[sent:]
         return answers[-1]["text"] if answers else None
 
@@ -171,7 +171,7 @@ class Conversation:
 
     # The worker.
 
-    def work(self, reading=None, interpretation=None):
+    def work(self, reading=None, interpretation=None, answerer=None):
         """Run every queued turn the way the worker does, with the model scripted."""
 
         async def interpret(state):
@@ -184,6 +184,8 @@ class Conversation:
                 return reading
 
             reader.mode = "always"
+            if answerer is not None:
+                reader.answerer = answerer
 
         async def run():
             async with AsyncPostgresSaver.from_conn_string(self.url) as saver:

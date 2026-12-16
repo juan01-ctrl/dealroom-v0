@@ -217,10 +217,11 @@ Qwen3 4B reads products best, so it stays the default. With code reading clear o
 
 ## 11. How the agent differs between Qwen3 and Claude (§8)
 
-Pricing, policy and authority are code, so both models produce the same quotes whenever they read a message the same way. They differ in three places:
+Pricing, policy and authority are code, so both models produce the same quotes whenever they read a message the same way. They differ in four places:
 
-- **Reading.** Qwen3 sometimes returns no category for a product it should know ("leggings" in E11, v1.1), and the agent then asks the brand instead of quoting. Claude grounds more products. Both fail safe.
+- **Reading.** Claude reads every turn, and its checked reading decides what the brand means: its `act` says whether the brand pushes on price, makes a final offer, turns the offer down or withdraws, typos and paraphrases included. Its amount and content language win over the grammar's, and a value still has to be in the message (the quote, and the number in the quote). The category stays the grammar's because it screens policy. Qwen3 reads only the turns the grammar could not settle, and there the grammar decides. Evidence: `test_model_first_reading.py`.
 - **Wording.** Claude rewrites each reply in the creator's voice under the fact check (§2); Qwen3 sends the deterministic copy.
+- **Questions about the creator.** Claude may answer them from three read-only lookups over data code already holds (`tools.py`): her profile (followers per platform, niche, languages, formats), her working terms, and the offer already sent. At most two rounds of lookups, then an answer per question naming its source. Code keeps an answer only if it answers a question the reading found, its tool was called this turn, every number in it is in that tool's output, and it names no price, link or minimum. The lookups hold no rate, floor, percentage or blocked category. Anything unanswered is noted for the creator as before, and the turn guard (I-CLAIM) still checks the reply. `TOOL_ANSWERS=off` turns it off. Qwen3 notes these questions. There is no media kit data (demographics, engagement, past brands), so those questions are still noted. Evidence: `test_tool_answers.py`.
 - **Latency.** Final paired run v1.0 (commit 02a4d0a, Apple M4, no drafting):
 
 | Metric | Qwen3 4B (CPU) | Claude Haiku 5.5 |

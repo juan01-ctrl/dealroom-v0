@@ -77,6 +77,7 @@ from .reader import (
     event_details,
     merge_fields,
     merge_reading,
+    normalize,
     pending_requirements,
     requirement_stance,
     uncovered_terms,
@@ -2451,12 +2452,13 @@ def quoted_formats(quote: dict | None) -> set[str]:
     return {line["code"] for line in terms.get("deliverables") or ()}
 
 
-def working_answer(question: str, voice: Voice, formats=()) -> str | None:
-    """The creator's standing answer to a question about how the work is done."""
+def working_answer(question: str, voice: Voice, formats=(), answers=()) -> str | None:
+    """The creator's standing answer to a question about how the work is done, or Claude's
+    checked answer from her data (tools.py)."""
     for topic, pattern in WORKING_TOPICS.items():
         if first_match(pattern, question) and (answer := voice.working_term(topic, formats)):
             return answer
-    return None
+    return tool_answer(question, answers)
 
 
 def information_reply(topic, voice, quote, source="", notes=None) -> str:
@@ -2847,11 +2849,25 @@ def only_escalates(source: str) -> bool:
     return bool(re.fullmatch(ESCALATE_ONLY, re.sub(r"[¿?¡!.,]", " ", text).strip()))
 
 
+def tool_answer(question: str, answers) -> str | None:
+    """Claude's checked answer from the creator's data (tools.py) to this question, if any."""
+    asked = normalize(question)
+    for quote, answer in answers:
+        quoted = normalize(quote).strip(" ?¿")
+        if quoted and (quoted in asked or asked.strip(" ?¿") in quoted):
+            return answer
+    return None
+
+
 def model_questions(model_reading) -> dict:
     """What the model read the brand as asking, for ``cover_questions``."""
     if not model_reading:
-        return {"model_topics": (), "price_quotes": ()}
-    return {"model_topics": model_reading.question_topics, "price_quotes": model_reading.price_quotes}
+        return {"model_topics": (), "price_quotes": (), "tool_answers": ()}
+    return {
+        "model_topics": model_reading.question_topics,
+        "price_quotes": model_reading.price_quotes,
+        "tool_answers": model_reading.answers,
+    }
 
 
 def cover_questions(
@@ -2863,6 +2879,7 @@ def cover_questions(
     answered=None,
     model_topics=(),
     price_quotes=(),
+    tool_answers=(),
     quote=None,
     declined=False,
     escalated=False,
@@ -2902,13 +2919,12 @@ def cover_questions(
             answered_here.add(question)
             continue
         if (escalated and first_match(ASK_CREATOR, question)) or only_escalates(question):
-            # "Can you ask Tomás?": the reply says the request was passed to him, or asks what to
-            # pass. A request to escalate is not a question for the creator, so the model's
-            # topic must not note it again as "your other question" (it did in a retest).
+            # "Can you ask Tomás?": the reply passes it on or asks what to pass. It is no question
+            # for the creator, so the model's topic must not note it again (it did in a retest).
             answered_here.add(question)
             continue
-        if working := working_answer(question, voice, quoted_formats(quote)):
-            # The creator's working terms answer it: nothing to note, nothing to defer.
+        if working := working_answer(question, voice, quoted_formats(quote), tool_answers):
+            # Her working terms or her data (tools.py) answer it: nothing to note or defer.
             if working not in reply and working not in working_answers:
                 working_answers.append(working)
             answered_here.add(question)
@@ -4285,6 +4301,15 @@ def standing_offer_reply(turn: Turn):
         # the question is covered alongside it (cover_questions), never in its place. A
         # deliverable named in the question ("are the 3 Stories included?") is what it asks about.
         if topic and not (set(diff.new) - {"deliverables"} or diff.compensation_changed):
+            answers = model_questions(turn.model_reading)["tool_answers"]
+            found = [
+                answer
+                for question, _ in question_sentences(source)
+                if (answer := tool_answer(question, answers))
+            ]
+            if topic in {"media", "media_followup"} and found:
+                # The creator's own data answers it (tools.py): nothing to note for her.
+                return preserve(" ".join(dict.fromkeys(found))) | {"answered_topic": topic}
             return preserve(information_reply(topic, voice, prior.quote, source, prior.brief_notes)) | {
                 "answered_topic": topic
             }

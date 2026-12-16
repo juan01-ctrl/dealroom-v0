@@ -485,6 +485,10 @@ class ModelReading(BaseModel):
     # The brand's own words for each question the model read as asking a price: the reply
     # answers those with prices, whatever the wording ("what would she run us?").
     price_quotes: list[str] = Field(default_factory=list)
+    # Questions about the creator, the process or anything else, in the brand's words: Claude may
+    # answer them from read-only lookups (tools.py); ``answers`` holds the ones code verified.
+    open_questions: list[str] = Field(default_factory=list)
+    answers: list[tuple[str, str]] = Field(default_factory=list)
     requirements: list[ReadRequirement] = Field(default_factory=list)
     # The brief's content notes, verbatim: shown back, never priced (R11).
     brief_notes: list[str] = Field(default_factory=list)
@@ -601,6 +605,9 @@ def validate_read(
     ]
     reading.question_topics = [question.topic for question in asked]
     reading.price_quotes = [question.quote for question in asked if question.topic == "price"]
+    reading.open_questions = [
+        question.quote for question in asked if question.topic in {"creator", "process", "other"}
+    ]
     reading.requirements = [
         requirement
         for requirement in read.requirements

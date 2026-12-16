@@ -403,10 +403,45 @@ class TurnGraph:
             return None, perf_counter() - started, {"error": type(error).__name__}
         reading = self.checked_read(state, policy, source_text, raw)
         returned = {"raw": raw}
+        if reading is not None and reading.open_questions:
+            reading.answers, returned["answers"] = await self.tool_answers(
+                state, policy, reading.open_questions, started
+            )
+            # Kept with the raw read: a reading rebuilt from it later (prepare) keeps them.
+            returned["tool_answers"] = [list(pair) for pair in reading.answers]
         if reading is None or not raw:
             # Malformed output arrives as {}: the model answered, but nothing usable was read.
             returned["error"] = "InvalidRead"
         return reading, perf_counter() - started, returned
+
+    async def tool_answers(self, state, policy, questions, started):
+        """Claude's answers to the brand's questions from read-only lookups, checked by code.
+
+        Only with Claude (``reader.answerer``) and only when the turn has time left. Any failure
+        answers nothing: the questions are then noted for the creator as before.
+        """
+        answerer = getattr(self.reader, "answerer", None)
+        remaining = (
+            TURN_MODEL_BUDGET_SECONDS
+            - state.get("model_seconds", 0)
+            - DRAFT_RESERVE_SECONDS
+            - (perf_counter() - started)
+        )
+        if answerer is None or remaining < 5:
+            return [], None
+        previous = state.get("previous_deal") or {}
+        language = previous.get("reply_language") or state["interpretation"].get("language") or "en"
+        try:
+            async with asyncio.timeout(min(INFERENCE_TIMEOUT_SECONDS, remaining)):
+                answers = await answerer(
+                    questions[:4], policy=policy, quote=previous.get("quote"), language=language
+                )
+        except (TimeoutError, httpx.HTTPError, ValueError) as error:
+            logger.warning(
+                "Tool answers for %s unavailable (%s)", state.get("action_id"), type(error).__name__
+            )
+            return [], {"error": type(error).__name__}
+        return answers, {"asked": len(questions), "kept": len(answers)}
 
     def checked_read(self, state, policy, source_text, raw):
         reading = validate_read(
@@ -561,6 +596,8 @@ class TurnGraph:
                     if "raw" in returned
                     else None
                 )
+                if reading is not None:
+                    reading.answers = [tuple(pair) for pair in returned.get("tool_answers") or ()]
             else:
                 reading, seconds, returned = await self.model_read(state, policy, source["text"])
                 spent += seconds
