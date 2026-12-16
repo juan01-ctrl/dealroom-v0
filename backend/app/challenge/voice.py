@@ -1237,6 +1237,18 @@ class Voice:
             "Thanks for letting me know. Maybe next time!", "Gracias por avisar. ¡Será la próxima!"
         )
 
+    def left_open(self, *, amendment=False) -> str:
+        """The brand seems to be stepping back but did not say so outright: nothing is closed."""
+        if amendment:
+            return self.pick(
+                "Understood, thanks for letting me know. Your original agreement stays in place.",
+                "Entendido, gracias por avisar. El acuerdo original sigue vigente.",
+            )
+        return self.pick(
+            "Understood, thanks for letting me know. I'll leave this open on my side in case plans change.",
+            "Entendido, gracias por avisar. Lo dejo abierto de mi lado por si cambian los planes.",
+        )
+
     def refused(self, terms=None, smaller=None) -> str:
         """A polite no. Turned down on price, the smaller package that fits the budget is the
         one way forward still on the table, so it is named once instead of dropped."""
@@ -1314,6 +1326,17 @@ class Voice:
             "and I'll reprice it.",
             f"De mi lado la tarifa de {self.usd(amount)} se mantiene. Díganme qué cambiarían del "
             "alcance y lo recotizo.",
+        )
+
+    def price_feedback_holding(self, amount, budget) -> str:
+        """A third push on the same price: the same two choices, said plainly and differently."""
+        return self.pick(
+            f"I hear you, and I'd rather find something that works than go back and forth: "
+            f"{self.usd(amount)} is where I can be for this scope. If {self.usd(budget)} is truly "
+            "your ceiling, tell me it's final and I'll see what's possible.",
+            f"Los entiendo, y prefiero encontrar algo que funcione antes que ir y venir: "
+            f"{self.usd(amount)} es donde puedo estar para este alcance. Si {self.usd(budget)} es "
+            "de verdad su tope, díganme que es final y veo qué es posible.",
         )
 
     def creator_approved(self) -> str:

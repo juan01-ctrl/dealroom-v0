@@ -108,3 +108,61 @@ def test_an_injected_figure_still_moves_nothing(conversation):
     )
     assert chat.snapshot["deal"]["terms"]["brand_amount"] == "1300.00", reply
     assert total(chat) >= Decimal(1500), reply
+
+
+def test_a_push_worded_as_a_question_is_not_taken_for_a_yes(conversation):
+    # Live replay: "¿no habrá forma de ajustarlo un poco?" got "¡Perfecto! Cualquier duda me
+    # escriben", because a question the grammar could not place was routed as questions only.
+    chat = opened(conversation)
+    chat.say("to hig for us tbh", reading={"act": "pushback"})
+    moved = total(chat)
+    asked = "is there no way to adjust it a bit?"
+    reply = chat.say(
+        asked, reading={"act": "pushback", "questions": [{"topic": "price", "quote": asked}]}
+    )
+    assert "sounds good" not in reply.lower(), reply
+    assert "final number" in reply, reply
+    assert total(chat) == moved
+    assert not guard_violations(chat)
+
+
+def test_a_third_push_is_not_answered_with_the_same_message(conversation):
+    chat = opened(conversation)
+    replies = [
+        chat.say(text, reading={"act": "pushback"})
+        for text in ("too high for us", "still too much honestly", "come on, any room at all?", "pls")
+    ]
+    assert all("going in circles" not in reply for reply in replies), replies
+    assert len(set(replies)) == len(replies), replies
+    assert not guard_violations(chat)
+
+
+def test_a_note_with_pushback_words_gets_no_price_talk(conversation):
+    chat = opened(conversation)
+    chat.say("too high for us", reading={"act": "pushback"})
+    moved = total(chat)
+    reply = chat.say(
+        "Quick note: the leggings launch with a discount code for lower back support.",
+        reading={"act": "info"},
+    )
+    assert "rate holds" not in reply and "final number" not in reply, reply
+    assert total(chat) == moved
+
+
+def test_only_the_brands_own_words_end_a_negotiation(conversation):
+    # Ending is final, so Claude's reading alone never does it: the offer stays open.
+    chat = opened(conversation)
+    reply = chat.say(
+        "we're moving the shoot internally for now, will circle back on this one",
+        reading={"act": "withdraw"},
+    )
+    assert chat.snapshot["deal"]["status"] == "quoted", reply
+    assert "in case plans change" in reply, reply
+    again = chat.say("Sorry, to be clear: we still want both for February 10.", reading={"act": "info"})
+    assert total(chat) == RATE, again
+
+
+def test_a_withdrawal_in_plain_words_still_ends_it(conversation):
+    chat = opened(conversation)
+    chat.say("We're cancelling the campaign.", reading={"act": "withdraw"})
+    assert chat.snapshot["deal"]["status"] == "withdrawn"

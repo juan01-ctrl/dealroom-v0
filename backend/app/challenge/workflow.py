@@ -436,7 +436,7 @@ class TurnGraph:
                 answers = await answerer(
                     questions[:4], policy=policy, quote=previous.get("quote"), language=language
                 )
-        except (TimeoutError, httpx.HTTPError, ValueError) as error:
+        except Exception as error:  # noqa: BLE001 - an optional lookup never breaks the turn.
             logger.warning(
                 "Tool answers for %s unavailable (%s)", state.get("action_id"), type(error).__name__
             )

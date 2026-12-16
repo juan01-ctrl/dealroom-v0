@@ -536,6 +536,22 @@ def model_act(model_reading) -> str | None:
     return model_reading.act
 
 
+# The acts that push on our price without naming a new one. A turn Claude read as one of these
+# is never routed as "a question that changes nothing" or as a plain acknowledgment.
+PRICE_ACTS = frozenset({"pushback", "final_offer", "decline_price"})
+
+
+def feedback_kind(source: str, act: str | None = None) -> str | None:
+    """How the brand pushes on a standing price ("can you do better?"), or None.
+
+    With Claude's reading, a push is a push whatever its words ("is there no way to adjust it a
+    bit?"), and a note that only mentions a discount is not one.
+    """
+    if act is None:
+        return budget_feedback(source)
+    return (budget_feedback(source) or "lower") if act == "pushback" else None
+
+
 def pushes_on_price(source: str, act: str | None = None) -> bool:
     """The brand objects to our price or asks for a better one ("can you do better?")."""
     if act is not None:
@@ -568,6 +584,11 @@ def leaves(source: str, act: str | None = None) -> bool:
 def withdraws(source: str, act: str | None = None) -> bool:
     """The brand withdraws its request ("we're cancelling the campaign")."""
     return act == "withdraw" if act is not None else is_withdrawal(source)
+
+
+def ends_in_words(source: str) -> bool:
+    """The brand's own words end the deal: the second signal an ending needs besides the model."""
+    return is_withdrawal(source) or is_deal_cancellation(source) or is_refusal(source)
 
 
 def cancels(source: str, act: str | None = None) -> bool:
@@ -3174,7 +3195,7 @@ def quote_reply(
     ):
         return voice.recap(offered, quote["total"], confirmed=True, notes=sheet.brief_notes)
     if previous_quote and unchanged and pushback and not (breakdown or recap):
-        if again := pushed_again(voice, sheet, offered, quote, previous_quote):
+        if again := pushed_again(voice, sheet, offered, quote, previous_quote, last_reply):
             return again
         if not terms.brand_amount and quote["total"] == previous_quote.get("total"):
             # The budget is asked for once; a second objection with no number gets the next step.
@@ -4337,7 +4358,7 @@ def standing_offer_reply(turn: Turn):
                 # The first push on our price with a reachable budget earns a step: it is
                 # priced below, not answered with a request for a final number or a goodbye.
                 return None
-            if feedback := budget_feedback(source):
+            if feedback := feedback_kind(source, act):
                 budget = prior.terms.brand_amount
                 reviewable = budget is not None and Decimal(budget) >= LOWBALL_SHARE * Decimal(
                     prior.quote["total"]
@@ -4349,9 +4370,13 @@ def standing_offer_reply(turn: Turn):
                     budget=budget,
                     reviewable=reviewable,
                 )
-                if said == turn.last_reply and budget is not None:
-                    # The same push twice: the next step, not the same sentences again.
-                    said = voice.price_feedback_again(prior.quote["total"], budget, reviewable)
+                if budget is not None and turn.last_reply:
+                    # The same push again: the next step, not the same sentences once more.
+                    again = voice.price_feedback_again(prior.quote["total"], budget, reviewable)
+                    if said == turn.last_reply:
+                        said = again
+                    elif again in turn.last_reply:
+                        said = voice.price_feedback_holding(prior.quote["total"], budget)
                 return preserve(said)
             if turns_down(source, act):
                 smaller = fitting_alternative(prior) if on_price(source, act) else None
@@ -4481,7 +4506,13 @@ def published_offer_reply(turn: Turn):
         if unchanged and "brand_amount" not in reading.patch and only_escalates(source):
             # "Please ask Lucía." with nothing to ask her: find out what to take to her.
             return preserve(voice.ask_what_to_pass())
-        if unchanged and "brand_amount" not in reading.patch and asks_without_changing(source):
+        pushing = model_act(turn.model_reading) in PRICE_ACTS
+        if (
+            unchanged
+            and "brand_amount" not in reading.patch
+            and not pushing
+            and asks_without_changing(source)
+        ):
             # Questions that change nothing: the reply is their answers (cover_questions), never
             # the rate restated as filler.
             return preserve("") | {"questions_only": True}
@@ -4555,6 +4586,10 @@ def ending_reply(turn: Turn):
             and turns_down(source, act)
         )
     ):
+        if act is not None and not first_turn and not ends_in_words(source):
+            # Ending is final: the conversation takes no more messages. Claude's reading alone
+            # ("we'll circle back on this one") says goodbye and leaves the offer where it is.
+            return turn.preserve(voice.left_open(amendment=prior.baseline_frozen))
         if cancelling:
             # Only the creator can release a signed deal: flag it and keep the agreement.
             flagged = sheet.model_copy(update={"cancel_requested": True})
@@ -5292,7 +5327,7 @@ def cheaper_options(terms: Terms, policy: dict, limit: int = 2) -> list[dict]:
     return options[:limit]
 
 
-def pushed_again(voice, sheet, offered, quote, previous_quote) -> str | None:
+def pushed_again(voice, sheet, offered, quote, previous_quote, last_reply=None) -> str | None:
     """A push after the one it earned a step: ask for the brand's final number or a smaller
     scope, instead of restating the same price."""
     budget = sheet.terms.brand_amount
@@ -5301,6 +5336,9 @@ def pushed_again(voice, sheet, offered, quote, previous_quote) -> str | None:
     if quote["total"] != previous_quote.get("total"):
         return None
     reply = voice.price_feedback_again(quote["total"], budget, True)
+    if last_reply and reply in last_reply:
+        # A third push: the same two choices in other words, never the same message twice.
+        reply = voice.price_feedback_holding(quote["total"], budget)
     if sheet.scope_alternative:
         reply += " " + voice.alternative(offered, sheet.scope_alternative)
     return reply

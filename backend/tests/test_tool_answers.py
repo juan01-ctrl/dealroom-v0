@@ -199,3 +199,20 @@ def test_a_short_quote_never_lends_its_answer_to_another_question():
     assert tool_answer("what is her rate for a Reel with paid usage?", answers) is None
     assert tool_answer("how big is her audience on tiktok?", [(QUESTION, "x")]) is None
     assert tool_answer(QUESTION, [(QUESTION, "x")]) == "x"
+
+
+def test_a_lookup_that_breaks_never_breaks_the_turn(conversation):
+    async def answerer(questions, **_):
+        raise KeyError("name")
+
+    from test_live_test_findings import BRIEF
+
+    chat = conversation(creator="lucia", brand="Pulso")
+    chat.say(BRIEF)
+    asked = "whats her engagement rate?"
+    reply = chat.say(
+        asked,
+        reading={"act": "question", "questions": [{"topic": "creator", "quote": asked}]},
+        answerer=answerer,
+    )
+    assert "noted your question" in reply, reply
