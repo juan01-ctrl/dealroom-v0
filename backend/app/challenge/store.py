@@ -976,7 +976,11 @@ class ChatStore:
     async def owns_lease(self, connection, action):
         await self.get_conversation(connection, action["conversation_id"], lock=True)
         cursor = await connection.execute(
-            "SELECT 1 FROM challenge_job WHERE id=%s AND state='running' AND lease_token=%s FOR UPDATE",
+            """
+            SELECT 1 FROM challenge_job
+            WHERE id=%s AND state='running' AND lease_token=%s AND lease_until > clock_timestamp()
+            FOR UPDATE
+            """,
             (action["id"], action["lease_token"]),
         )
         return await cursor.fetchone() is not None
