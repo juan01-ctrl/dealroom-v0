@@ -10,6 +10,8 @@ dependencies = [
   "langgraph>=1,<2",
   "langgraph-checkpoint-postgres>=3,<4",
   "psycopg-pool>=3.2,<4",
+  "authlib>=1.6,<2",
+  "itsdangerous>=2.2,<3",
 ]
 
 [dependency-groups]

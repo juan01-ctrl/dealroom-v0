@@ -5,7 +5,7 @@ import { DealSheet } from "./deal-sheet";
 import { CreatorSettings } from "./creator-settings";
 import { CreatorActivity, CreatorOutcomes } from "./creator-views";
 import { CreatorInbox } from "./creator-inbox";
-import { api, ApiError, type Connection, type NegotiationApi } from "./api";
+import { api, ApiError, send, type Connection, type NegotiationApi } from "./api";
 import { ExtrasPanel } from "./extras";
 import { Conversation } from "./conversation";
 import { createFakeApi } from "./fake-api";
@@ -51,6 +51,9 @@ function App({ client }: { client: NegotiationApi }) {
   // The chat id the server said does not exist, so its route shows the not-found view.
   const [absent, setAbsent] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  const signedIn = document.cookie.split("; ").some((cookie) =>
+    cookie.startsWith("__Host-dealroom-csrf="));
   const [connection, setConnection] = useState<Connection>("live");
   const [reconnectNonce, setReconnectNonce] = useState(0);
   const pendingWrite = useRef<{ fingerprint: string; key: string }>();
@@ -104,7 +107,9 @@ function App({ client }: { client: NegotiationApi }) {
       setCreators(people);
       setCreator((previous) => previous || people[0]?.id || "");
     }).catch((failure) => {
-      if (active) setError(messageOf(failure));
+      if (!active) return;
+      if (failure instanceof ApiError && failure.status === 401) setNeedsSignIn(true);
+      else setError(messageOf(failure));
     }).finally(() => {
       if (active) setLoadingCreators(false);
     });
@@ -451,10 +456,16 @@ function App({ client }: { client: NegotiationApi }) {
         <span className="workspace-context">{role === "brand" ? "Brand workspace" : "Creator workspace"}</span>
       </div>
       <ExtrasPanel />
-      <label><span className="view-as-text">View as</span><select value={knownCreator ? role : "brand"} onChange={(event) => changeRole(event.target.value)}>
+      {needsSignIn && <a href="/api/auth/login">Sign in</a>}
+      {signedIn && <button type="button" onClick={() => {
+        void send("/auth/logout", undefined, undefined, undefined, "POST")
+          .then(() => location.assign("/"))
+          .catch((failure) => setError(messageOf(failure)));
+      }}>Sign out</button>}
+      {!needsSignIn && <label><span className="view-as-text">View as</span><select value={knownCreator ? role : "brand"} onChange={(event) => changeRole(event.target.value)}>
         <option value="brand">Brand</option>
         {creators.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
-      </select></label>
+      </select></label>}
     </header>
     <div className="workspace-grid">
       <main id="main-content" tabIndex={-1}>

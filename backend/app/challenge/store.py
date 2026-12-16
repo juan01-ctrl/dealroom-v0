@@ -220,10 +220,11 @@ class ChatStore:
             )
             return await cursor.fetchall()
 
-    async def start(self, creator_id, brand_name, message, key):
+    async def start(self, creator_id, brand_name, message, key, *, brand_principal_id=None):
         payload = {"creator_id": creator_id, "brand_name": brand_name, "message": message}
+        scope = f"start:{brand_principal_id}" if brand_principal_id else "start"
         async with self.connection() as connection:
-            replay = await self.replay(connection, "start", key, payload)
+            replay = await self.replay(connection, scope, key, payload)
             if replay:
                 return replay
             if not await (
@@ -232,10 +233,13 @@ class ChatStore:
                 raise Missing
             conversation = uuid4()
             await connection.execute(
-                "INSERT INTO challenge_conversation (id, creator_id, brand_name) VALUES (%s, %s, %s)",
-                (conversation, creator_id, brand_name),
+                """
+                INSERT INTO challenge_conversation (id, creator_id, brand_name, brand_principal_id)
+                VALUES (%s, %s, %s, %s)
+                """,
+                (conversation, creator_id, brand_name, brand_principal_id),
             )
-            return await self.enqueue(connection, conversation, "start", key, payload)
+            return await self.enqueue(connection, conversation, scope, key, payload)
 
     async def add_message(self, conversation_id, message, key):
         scope, payload = str(conversation_id), {"message": message}
@@ -427,7 +431,7 @@ class ChatStore:
         return {"conversation_id": conversation_id, "action_id": action_id}
 
     async def get_conversation(self, connection, conversation_id, *, lock=False):
-        query = "SELECT id, creator_id, brand_name FROM challenge_conversation WHERE id = %s"
+        query = "SELECT id, creator_id, brand_name, brand_principal_id FROM challenge_conversation WHERE id = %s"
         cursor = await connection.execute(query + (" FOR UPDATE" if lock else ""), (conversation_id,))
         result = await cursor.fetchone()
         if result is None:
