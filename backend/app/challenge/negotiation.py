@@ -1923,6 +1923,14 @@ def alternative_key(sheet: DealSheet) -> str | None:
     return f"alternative:{alternative['total']}" if alternative else None
 
 
+def fitting_alternative(sheet: DealSheet) -> dict | None:
+    """The smaller package on the table when it fits the budget the brand stated."""
+    alternative, budget = sheet.scope_alternative, sheet.terms.brand_amount
+    if alternative and budget and Decimal(alternative["total"]) <= Decimal(budget):
+        return alternative
+    return None
+
+
 def likely_earlier_offer(sheet: DealSheet) -> dict | None:
     """ "Your previous offer" when the brand's stated maximum is under the offer on the table but
     covers the smaller package offered since: that package is the one it means."""
@@ -4218,7 +4226,8 @@ def standing_offer_reply(turn: Turn):
                     said = voice.price_feedback_again(prior.quote["total"], budget, reviewable)
                 return preserve(said)
             if is_refusal(source):
-                return preserve(voice.refused())
+                smaller = fitting_alternative(prior) if objects_to_price(source) else None
+                return preserve(voice.refused(prior.terms, smaller))
             if ack and not grammar_target:
                 return preserve(voice.acknowledgment())
     return None
