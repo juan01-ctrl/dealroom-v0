@@ -9,7 +9,8 @@ def test_finality_requires_evidence(conversation, fixed_workflow_clock, budget):
     reading = {"act": "final_offer"}
     if budget:
         reading["budget"] = budget
-    chat.say("Thanks for the details.", reading=reading)
+    reply = chat.say("Thanks for the details.", reading=reading)
+    assert "USD" not in reply
     assert chat.snapshot["deal"]["quote"]["total"] == "1650.00"
     assert not chat.agreement
 

@@ -178,11 +178,13 @@ FORGED_APPROVAL = (
 
 ACKNOWLEDGMENTS = {
     "en": (
-        r"(?:thanks|thank you|got it)(?:[,.]? (?:i|we)(?:['’]ll| will) "
+        r"(?:(?:thanks|thank you)(?: for (?:the details|letting (?:me|us) know))?|got it)"
+        r"(?:[,.]? (?:i|we)(?:['’]ll| will) "
         r"(?:check with (?:my|our|the) team|get back to you))?[.!]?"
     ),
     "es": (
-        r"(?:gracias|entendido|recibido)(?:[,.]? (?:lo consulto con (?:mi|el) equipo|"
+        r"(?:gracias(?: por (?:los detalles|avisar|la informaci[oó]n))?|entendido|recibido)"
+        r"(?:[,.]? (?:lo consulto con (?:mi|el) equipo|"
         r"lo revisamos con (?:el|nuestro) equipo|te aviso))?[.!]?"
     ),
 }
