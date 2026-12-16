@@ -203,6 +203,11 @@ class Snapshot(BaseModel):
 
 
 def protect_routes(app, store, error):
+    @app.get("/auth/me")
+    async def identity(request: Request):
+        principal = request.state.principal
+        return {"role": principal.role, "creator_id": principal.creator_id}
+
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
         path = request.url.path.rstrip("/")

@@ -68,6 +68,7 @@ def test_resource_isolation():
             assert second.status_code == 202
             assert second.json()["conversation_id"] != chat
             client.cookies.set(SESSION_COOKIE, creator_token)
+            assert client.get("/auth/me").json() == {"role": "creator", "creator_id": "lucia"}
             assert (
                 client.get(
                     "/creators/lucia/approvals", headers={"X-Dealroom-Actor": "tomas"}
