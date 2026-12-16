@@ -415,6 +415,7 @@ class TurnGraph:
             policy.get("rates", {}),
             today=datetime.now(UTC).date(),
             current_items=((state.get("previous_deal") or {}).get("terms") or {}).get("deliverables"),
+            trusted=getattr(self.reader, "mode", "always") == "always",
         )
         if reading is not None:
             reading.full_package = getattr(self.reader, "mode", "always") == "always"
