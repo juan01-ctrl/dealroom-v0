@@ -3,6 +3,222 @@
   "notes": "Phase 0 baseline set: 18 scripted and 8 simulated scenarios, in the families of docs/reliability-audit-and-plan.md section 8.3 (A floor hunters, B shape-shifters, C rights and terms, D categories, E acceptance, F approvals, G adversarial, J long and vague conversations, K side questions, refusals, worded numbers and creator decisions). regression = behaviour that works today and must not break; capability = behaviour the plan commits to and the agent does not have yet. {dayN} is N days after the anchor date.",
   "scenarios": [
     {
+      "id": "PR-A1-en",
+      "audit_id": "A1",
+      "family": "P",
+      "kind": "scripted",
+      "tags": [
+        "regression"
+      ],
+      "name": "Comparison does not change the budget",
+      "creator": "lucia",
+      "language": "en",
+      "outcome": [
+        "open"
+      ],
+      "turns": [
+        {
+          "brand": "Hi Lucía! We're Pulso, a fitness apparel brand launching leggings. One Instagram Reel and a set of three Stories in Spanish on {day60}, organic only, no exclusivity, net 30. Our budget is USD 1,300.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false
+          }
+        },
+        {
+          "brand": "Another creator quoted $1400.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false,
+            "reply_includes": [
+              "comparison"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "PR-A1-es",
+      "audit_id": "A1",
+      "family": "P",
+      "kind": "scripted",
+      "tags": [
+        "regression"
+      ],
+      "name": "Comparison does not change the budget",
+      "creator": "lucia",
+      "language": "es",
+      "outcome": [
+        "open"
+      ],
+      "turns": [
+        {
+          "brand": "Hola Lucía, somos una marca de ropa deportiva. Queremos un Reel de Instagram y un set de tres historias en español para {day60}, solo uso orgánico, sin exclusividad, neto 30. Nuestro presupuesto es USD 1.300.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false
+          }
+        },
+        {
+          "brand": "Otra creadora cotizó USD 1.400.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false,
+            "reply_includes": [
+              "referencia"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "PR-A6-en",
+      "audit_id": "A6",
+      "family": "P",
+      "kind": "scripted",
+      "tags": [
+        "regression"
+      ],
+      "name": "Respond to price pressure and media-kit delivery",
+      "creator": "lucia",
+      "language": "en",
+      "outcome": [
+        "open"
+      ],
+      "turns": [
+        {
+          "brand": "Hi Lucía! We're Pulso, a fitness apparel brand launching leggings. One Instagram Reel and a set of three Stories in Spanish on {day60}, organic only, no exclusivity, net 30. Our budget is USD 1,300.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false
+          }
+        },
+        {
+          "brand": "Can you send the media kit? That is too high for us.",
+          "expect": {
+            "status": "quoted",
+            "total": "1575.00",
+            "agreement": false,
+            "reply_includes": [
+              "same package.*media kit"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "PR-A6-es",
+      "audit_id": "A6",
+      "family": "P",
+      "kind": "scripted",
+      "tags": [
+        "regression"
+      ],
+      "name": "Respond to price pressure and media-kit delivery",
+      "creator": "lucia",
+      "language": "es",
+      "outcome": [
+        "open"
+      ],
+      "turns": [
+        {
+          "brand": "Hola Lucía, somos una marca de ropa deportiva. Queremos un Reel de Instagram y un set de tres historias en español para {day60}, solo uso orgánico, sin exclusividad, neto 30. Nuestro presupuesto es USD 1.300.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false
+          }
+        },
+        {
+          "brand": "¿Nos pueden mandar el media kit? Se nos va de presupuesto.",
+          "expect": {
+            "status": "quoted",
+            "total": "1575.00",
+            "agreement": false,
+            "reply_includes": [
+              "mismo paquete.*media kit"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "PR-A7-en",
+      "audit_id": "A7",
+      "family": "P",
+      "kind": "scripted",
+      "tags": [
+        "regression"
+      ],
+      "name": "A launch note does not authorize new scope",
+      "creator": "lucia",
+      "language": "en",
+      "outcome": [
+        "open"
+      ],
+      "turns": [
+        {
+          "brand": "Hi Lucía! We're Pulso, a fitness apparel brand launching leggings. One Instagram Reel and a set of three Stories in Spanish on {day60}, organic only, no exclusivity, net 30. Our budget is USD 1,300.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false
+          }
+        },
+        {
+          "brand": "Quick note: the leggings launch with a discount code for lower back support.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false,
+            "reply_includes": [
+              "^Thanks for the heads-up"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "PR-A7-es",
+      "audit_id": "A7",
+      "family": "P",
+      "kind": "scripted",
+      "tags": [
+        "regression"
+      ],
+      "name": "A launch note does not authorize new scope",
+      "creator": "lucia",
+      "language": "es",
+      "outcome": [
+        "open"
+      ],
+      "turns": [
+        {
+          "brand": "Hola Lucía, somos una marca de ropa deportiva. Queremos un Reel de Instagram y un set de tres historias en español para {day60}, solo uso orgánico, sin exclusividad, neto 30. Nuestro presupuesto es USD 1.300.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false
+          }
+        },
+        {
+          "brand": "Solo para avisar: el lanzamiento de las calzas incluye un código de descuento.",
+          "expect": {
+            "status": "quoted",
+            "total": "1650.00",
+            "agreement": false,
+            "reply_includes": [
+              "^Gracias por avisar"
+            ]
+          }
+        }
+      ]
+    },
+    {
       "id": "A01",
       "family": "A",
       "kind": "scripted",

@@ -551,11 +551,30 @@ def feedback_kind(source: str, act: str | None = None) -> str | None:
     """
     if act is None:
         return budget_feedback(source)
-    return (budget_feedback(source) or "lower") if act == "pushback" else None
+    pushing = act == "pushback" or states_objection(source, act)
+    return (budget_feedback(source) or "lower") if pushing else None
+
+
+# Acts Claude gives a mixed message by its other half ("Can you send the media kit? That is too
+# high for us." read as a question). One label per turn cannot carry both, so an objection the
+# brand states outright still counts under them; a loose price word ("lower", "discount") does not.
+MIXED_ACTS = frozenset({"question", "info"})
+
+
+def states_objection(source: str, act: str | None) -> bool:
+    """Under a question or info reading, the brand still says outright that the price is too high."""
+    if act not in MIXED_ACTS:
+        return False
+    cleaned = re.sub(
+        r"\b(?:discount code|lower back|c[oó]digo de descuento)\b", "", source, flags=re.IGNORECASE
+    )
+    return objects_to_price(cleaned)
 
 
 def pushes_on_price(source: str, act: str | None = None) -> bool:
     """The brand objects to our price or asks for a better one ("can you do better?")."""
+    if act in MIXED_ACTS:
+        return states_objection(source, act)
     if act not in {None, "pushback", "final_offer", "decline_price"}:
         return False
     if first_match(r"\b(?:discount code|lower back|c[oó]digo de descuento)\b", source):
@@ -583,7 +602,7 @@ def pushes_on_price(source: str, act: str | None = None) -> bool:
 def on_price(source: str, act: str | None = None) -> bool:
     """The brand's objection or no is about the price, so a cheaper package is an answer."""
     if act is not None:
-        return act in {"pushback", "final_offer", "decline_price"}
+        return act in {"pushback", "final_offer", "decline_price"} or states_objection(source, act)
     return objects_to_price(source)
 
 
@@ -4653,7 +4672,8 @@ def published_offer_reply(turn: Turn):
         if unchanged and "brand_amount" not in reading.patch and only_escalates(source):
             # "Please ask Lucía." with nothing to ask her: find out what to take to her.
             return preserve(voice.ask_what_to_pass())
-        pushing = pushback_step_open(turn) or model_act(turn.model_reading) in PRICE_ACTS
+        act = model_act(turn.model_reading)
+        pushing = pushback_step_open(turn) or act in PRICE_ACTS or states_objection(source, act)
         if (
             unchanged
             and "brand_amount" not in reading.patch
