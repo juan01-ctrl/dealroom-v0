@@ -220,6 +220,41 @@ def guidance_prices(instruction: str) -> list[str]:
     return found
 
 
+_RELAY_VERB = (
+    r"^\s*(?:please\s+)?(?:ask|tell)\s+(?:them|the brand)\s+(?:to|that)\s+"
+    r"|^\s*(?:por favor\s+)?(?:ped[ií]les?|dec[ií]les?|diles|p[ií]deles)\s+que\s+"
+)
+# What the creator would never want quoted to a brand: where their price stops.
+_PRIVATE_LIMIT = (
+    r"\b(?:floors?|minimum|at least|below|no less|lowest|pisos?|m[ií]nimo|menos de|por debajo)\b"
+    r"|\b(?:usd|d[oó]lares)\b|[$€£]"
+)
+
+
+def creator_condition(instruction: str) -> str | None:
+    """A condition with no price that the creator asked to put to the brand, or None.
+
+    "Ask them to move it to mid-January and keep it in Spanish, then I'm happy to do it" is an
+    answer for the brand, not a price: asking the creator for a number sent the brand nothing.
+    Only what the creator asked to pass on ("ask them to…", "pediles que…") is, in their words
+    and as a quote, like the note beside a price (``guidance_note``). Anything that names an
+    amount or a limit stays private.
+    """
+    text = instruction.strip()
+    if (
+        not 6 <= len(text) <= 240
+        or guidance_prices(text)
+        or re.search(_PRIVATE_LIMIT, text, re.IGNORECASE)
+    ):
+        return None
+    asked = re.match(_RELAY_VERB, text, re.IGNORECASE)
+    if not asked:
+        # "Maybe something a bit lower" is a thought about the price, for the agent alone.
+        return None
+    text = text[asked.end() :].strip().rstrip(".!")
+    return text if len(text) >= 6 else None
+
+
 def guidance_question(instruction: str, package: str) -> str:
     """One question back to the creator when their note does not name one price to send.
 

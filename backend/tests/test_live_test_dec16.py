@@ -311,3 +311,60 @@ def test_spam_on_an_open_deal_gets_one_line_and_no_price_question():
         outcome["reply"] == "I can't help with that here. The offer on the table is unchanged: USD 950."
     )
     assert outcome["sheet"]["status"] == "quoted"
+
+
+# --- The creator's decision reaches the brand as decided (C5, C8) ---------------------------
+
+
+def test_a_rejected_product_is_final_and_invites_no_bigger_budget(conversation):
+    """C5: the creator rejected a betting app and the brand was told to revisit the budget."""
+    chat = conversation(creator="tomas", brand="PickStar")
+    held = chat.say(
+        "Hi Tomás! PickStar is a sports prediction app: fans pick match results and cash out "
+        "their points for real money. One YouTube integration in Spanish on March 10, 2027, "
+        "organic, no exclusivity, net 30. Budget USD 3,500.",
+        reading={
+            "act": "other",
+            "category": {
+                "code": "restricted",
+                "quote": "PickStar is a sports prediction app",
+                "product": "sports prediction app",
+            },
+        },
+    )
+    assert chat.waiting_for_creator, held
+    reply = chat.reject()
+    assert "pass on this one" in reply, reply
+    assert "budget" not in reply and "scope" not in reply
+    assert chat.snapshot["deal"]["status"] == "declined"
+
+
+def orbit(conversation):
+    chat = conversation(creator="tomas", brand="Orbit VPN")
+    chat.say(
+        "Hi Tomás, Orbit VPN here. We need two YouTube Shorts in English, going live "
+        "December 21, 2026 for our holiday promo. Organic, no exclusivity, net 30. Budget USD 1,500."
+    )
+    assert chat.waiting_for_creator
+    return chat
+
+
+def test_a_condition_without_a_price_is_put_to_the_brand(conversation):
+    """C8: "move it to mid-January and keep it in Spanish" opened a second approval round and
+    the brand heard nothing."""
+    chat = orbit(conversation)
+    reply = chat.instruct(
+        "Ask them to move it to mid-January and keep it in Spanish, then I'm happy to do it."
+    )
+    assert reply and "move it to mid-January and keep it in Spanish" in reply, reply
+    assert "Tomás's answer" in reply and reply.endswith("Would that work for you?")
+    assert not chat.waiting_for_creator
+    assert chat.snapshot["deal"]["status"] == "clarifying"
+
+
+def test_a_note_that_names_a_limit_is_never_quoted_to_the_brand():
+    from app.challenge.approval_policy import creator_condition
+
+    assert creator_condition("Don't go below 1,400") is None
+    assert creator_condition("Tell them my minimum is higher than that") is None
+    assert creator_condition("Pediles que lo pasen a marzo") == "lo pasen a marzo"

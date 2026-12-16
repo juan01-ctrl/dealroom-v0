@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .approval_policy import (
     DedicatedOffer,
     apply_guidance,
+    creator_condition,
     creator_fingerprint,
     guidance_question,
 )
@@ -934,6 +935,9 @@ class TurnGraph:
             )
             if candidate and not candidate.reasons:
                 return {"guided_offer": candidate.model_dump(mode="json")}
+            if candidate is None and creator_condition(decision["instruction"]):
+                # A condition and no price: it goes to the brand, not back to the creator.
+                return {}
         else:
             current = DedicatedOffer.model_validate(raw)
             candidate = apply_guidance(current, decision["instruction"])

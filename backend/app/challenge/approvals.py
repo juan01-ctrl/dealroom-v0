@@ -6,6 +6,7 @@ from psycopg.types.json import Jsonb
 
 from .approval_policy import (
     DedicatedOffer,
+    creator_condition,
     creator_fingerprint,
     evaluate_policy,
     fingerprint,
@@ -30,18 +31,21 @@ from .sender import greet_sender
 from .voice import Voice
 
 
-def retired_proposal(sheet: dict, candidate: ScopedOffer, current: dict | None) -> dict:
+def retired_proposal(
+    sheet: dict, candidate: ScopedOffer, current: dict | None, declined: bool = False
+) -> dict:
     """The sheet after the creator rejects one proposal: that proposal, not the conversation.
 
     The proposal is retired and cannot be accepted, and the brand may come back with other
-    terms. Any condition the brand still holds stays on the sheet."""
+    terms. Any condition the brand still holds stays on the sheet. ``declined``: the creator
+    turned down the product itself, so the request is over."""
     conditions = (current or sheet).get("pending_conditions")
     retired = {
         key: value
         for key, value in sheet.items()
         if key not in {"pending_conditions", "pending_question", "review_reasons"}
     } | {
-        "status": "clarifying",
+        "status": "declined" if declined else "clarifying",
         "quote": None,
         "valid_until": None,
         "rejected_offer": {"terms": candidate.terms.model_dump(mode="json"), "amount": candidate.amount},
@@ -51,9 +55,15 @@ def retired_proposal(sheet: dict, candidate: ScopedOffer, current: dict | None) 
     return retired
 
 
-def rejection_reply(told: Voice, candidate) -> str:
+def product_rejected(reasons) -> bool:
+    """The proposal was with the creator because of what the product is. Rejected, it is the
+    product they passed on: other terms or a bigger budget would not change that."""
+    return "category_review" in (reasons or ())
+
+
+def rejection_reply(told: Voice, candidate, final: bool = False) -> str:
     """What the brand hears when the creator rejects: which proposal, never a reason."""
-    if not isinstance(candidate, ScopedOffer):
+    if final or not isinstance(candidate, ScopedOffer):
         return told.creator_passed()
     amount = public_amount(candidate.terms.model_dump(mode="json"), candidate.amount)
     return told.creator_rejected_proposal(candidate.terms.deliverables, amount)
@@ -465,8 +475,17 @@ class ApprovalStore:
             else:
                 # Short lead times, rights or the price can be why: never name a reason the
                 # creator did not give ("we can't offer this format" misled brands).
-                reply = rejection_reply(
-                    Voice(creator["profile"] | {"id": creator["id"]}, language), candidate
+                told = Voice(creator["profile"] | {"id": creator["id"]}, language)
+                condition = (
+                    creator_condition(decision["instruction"])
+                    if decision["action"] == "instruct" and isinstance(candidate, ScopedOffer)
+                    else None
+                )
+                final = decision["action"] == "reject" and product_rejected(record["reason_codes"])
+                reply = (
+                    told.creator_condition(condition)
+                    if condition
+                    else rejection_reply(told, candidate, final)
                 )
             if isinstance(candidate, ScopedOffer):
                 sheet = state["negotiation"]["sheet"]
@@ -505,7 +524,7 @@ class ApprovalStore:
                     }
                 else:
                     current = await self.chats.previous_deal(connection, action["conversation_id"])
-                    sheet = retired_proposal(sheet, candidate, current)
+                    sheet = retired_proposal(sheet, candidate, current, declined=final)
                 await self.chats.write_sheet(
                     connection, action, sheet, policy_fingerprint=creator_fingerprint(creator)
                 )

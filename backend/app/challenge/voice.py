@@ -971,6 +971,13 @@ class Voice:
             f"Gracias por la espera. {self.name} decidió no avanzar con esta propuesta, pero nos encantaría saber de ustedes para próximas campañas.",
         )
 
+    def creator_condition(self, condition: str) -> str:
+        """The creator answered with a condition and no price: their words, then the question."""
+        return self.pick(
+            f"I checked with {self.name}. {self.name}'s answer: “{condition}”. Would that work for you?",
+            f"Lo consulté con {self.name}. Su respuesta: “{condition}”. ¿Les sirve así?",
+        )
+
     def creator_rejected_proposal(self, deliverables, amount=None) -> str:
         """The creator turned down one proposal. Say which, without a reason she did not give,
         and leave the door open to different terms. ``amount`` only when the brand named it."""
