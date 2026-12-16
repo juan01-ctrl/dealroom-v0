@@ -7,9 +7,9 @@ from pathlib import Path
 from time import perf_counter
 
 import httpx
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from .drafting import DraftRequest, Written, money_values, turn_facts
+from .drafting import Draft, DraftRequest, Written, money_values, turn_facts
 from .workflow import (
     COLD_LOAD_TIMEOUT_SECONDS,
     INFERENCE_TIMEOUT_SECONDS,
@@ -593,6 +593,34 @@ def structured_caller(client, provider, model, *, local_url=None, api_key=None):
         return result if isinstance(result, dict) else {}
 
     return call
+
+
+def model_reply_selector(client, provider, model, api_key=None):
+    """Select a reviewed localized courtesy without rewriting the negotiated terms."""
+    call = structured_caller(client, provider, model, api_key=api_key)
+    schema = Draft.model_json_schema()
+
+    async def select(request: DraftRequest) -> str:
+        raw = await call(
+            "Choose a courtesy for the existing reply. Prefer original if it already reads naturally. "
+            "Choose warm or brief only when a short acknowledgment would improve the reply.",
+            json.dumps(
+                {
+                    "language": request.language,
+                    "reply": request.template,
+                    "has_previous_reply": any(turn["role"] == "agent" for turn in request.transcript),
+                },
+                ensure_ascii=False,
+            ),
+            schema,
+            64,
+        )
+        try:
+            return Draft.model_validate(raw).courtesy
+        except ValidationError:
+            return "original"
+
+    return select
 
 
 def model_reader(client, provider, model, *, local_url=None, api_key=None):
