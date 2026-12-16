@@ -127,3 +127,18 @@ def test_a_second_push_holds_the_price_without_hinting_at_room(conversation):
         assert "see what's possible" not in reply, reply
         assert " rate " not in reply.replace("'s rate", ""), reply
         assert "USD 1,135" in reply, reply
+
+
+def test_a_quote_with_a_question_about_its_terms_states_them_once(conversation):
+    """ "Proposed terms: organic use only, no exclusivity, net 30. ... The offer includes organic
+    use only, no exclusivity, net 30.": the answer to "can we make it work?" restated the quote."""
+    chat = conversation(creator="lucia", brand="Glow Lab")
+    text = brief() + " Can we make it work?"
+    reply = chat.say(
+        text,
+        reading={
+            "act": "question",
+            "questions": [{"topic": "offer_terms", "quote": "Can we make it work?"}],
+        },
+    )
+    assert reply.count("no exclusivity") == 1, reply

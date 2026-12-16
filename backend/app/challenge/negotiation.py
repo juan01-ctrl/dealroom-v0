@@ -3066,7 +3066,7 @@ def quote_answers(reply: str, topics, voice: Voice, quote, source: str) -> str:
     """Answer each question about what the offer covers from the quote, once."""
     for topic in dict.fromkeys(topics):
         answer = information_reply(topic, voice, quote, source)
-        if answer not in reply:
+        if answer and answer not in reply:
             reply = before_closing(reply, answer, voice) if reply else answer
     return reply
 
@@ -4297,7 +4297,7 @@ def read_and_price(
             outcome["reply"],
             last_reply,
             source,
-            (outcome["sheet"].get("quote") or {}).get("total"),
+            outcome["sheet"].get("quote"),
             voice,
         )
     # What this reply asked the brand to answer, and what it did (audit M1): the next turn reads
@@ -5528,14 +5528,39 @@ SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 
 def without_repeats(
-    reply: str, last_reply: str | None, source: str = "", total=None, voice: Voice | None = None
+    reply: str, last_reply: str | None, source: str = "", quote=None, voice: Voice | None = None
 ) -> str:
+    """The reply as sent: nothing the last reply said, and the offer's terms stated once."""
+    voice = voice or Voice({}, "en")
+    return stated_once(dropped_repeats(reply, last_reply, source, quote, voice), voice, quote)
+
+
+def stated_once(reply: str, voice: Voice, quote) -> str:
+    """Drop "The offer includes X." when the reply already states X under another lead-in.
+
+    "Proposed terms: organic use only, no exclusivity, net 30." and then "The offer includes
+    organic use only, no exclusivity, net 30." (live, 2026-12-16). Checked on the reply as sent:
+    a terms line the last reply already said is gone by then, and the answer must stay.
+    """
+    if not reply or not quote or not quote.get("offer_terms"):
+        return reply
+    terms = Terms.model_validate(quote["offer_terms"])
+    lead = voice.pick("The offer includes", "La oferta incluye")
+    for with_fees in (True, False):
+        rights = voice.rights(terms, quote, with_fees=with_fees)
+        sentence = f"{lead} {rights}."
+        if rights and sentence in reply and rights in reply.replace(sentence, "", 1):
+            reply = re.sub(r"\s{2,}", " ", reply.replace(sentence, "", 1)).strip()
+    return reply
+
+
+def dropped_repeats(reply: str, last_reply: str | None, source: str, quote, voice: Voice) -> str:
     """Drop every sentence the last reply already said, unless nothing would be left: the
     brand read it a moment ago (audit RC5). Short sentences ("Deal.") are kept. The one with our
     price stays when the brand asks for it ("just tell me your price"), said as a restatement."""
     if not reply or not last_reply:
         return reply
-    voice = voice or Voice({}, "en")
+    total = (quote or {}).get("total")
     price = voice.usd(total) if total else None
     asked = bool(PRICE_REQUEST.search(source)) and price
     said = {re.sub(r"\s+", " ", part).strip().casefold() for part in SENTENCE.split(last_reply)}
