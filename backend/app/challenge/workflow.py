@@ -217,12 +217,31 @@ def with_format_codes(raw: dict | None, rates: dict) -> dict | None:
         for label in (singular, plural)
     }
     mapped = [
-        item | {"format": by_label.get(str(item.get("format", "")).strip().casefold(), item.get("format"))}
+        item
+        | {"format": by_label.get(str(item.get("format", "")).strip().casefold(), item.get("format"))}
         if isinstance(item, dict)
         else item
         for item in items
     ]
     return raw | {"package": raw["package"] | {"items": mapped}}
+
+
+EVIDENCED_EARLIER = ("deliverables", "publication_date", "category", "content_language")
+
+
+def earlier_evidence(state: State, source_text: str) -> dict:
+    """The brand's earlier messages and the fields the deal still lacks (see validate_read)."""
+    terms = (state.get("previous_deal") or {}).get("terms") or {}
+    latest = current_message_text(source_text)
+    earlier = [
+        message["text"]
+        for message in state.get("transcript") or []
+        if message["role"] == "brand" and current_message_text(message["text"]) != latest
+    ]
+    return {
+        "earlier": "\n".join(earlier),
+        "missing": frozenset(field for field in EVIDENCED_EARLIER if not terms.get(field)),
+    }
 
 
 def reader_context(state: State, policy: dict, hint: str | None = None) -> dict:
@@ -434,14 +453,33 @@ class TurnGraph:
         if self.reader is None or remaining < 5:
             return None, 0.0, {"skipped": "no_reader" if self.reader is None else "no_time"}
         started = perf_counter()
-        try:
-            async with asyncio.timeout(min(INFERENCE_TIMEOUT_SECONDS, remaining)):
-                raw = await self.reader(reader_context(state, policy, hint))
-        except (TimeoutError, httpx.HTTPError, ValueError) as error:
-            logger.warning(
-                "Model read for %s unavailable (%s)", state.get("action_id"), type(error).__name__
-            )
-            return None, perf_counter() - started, {"error": type(error).__name__}
+        # One slow call must not cost the turn its reading: a hosted model answers in a few
+        # seconds, so it gets a short timeout and a second try inside the same budget.
+        limit = getattr(self.reader, "timeout_seconds", INFERENCE_TIMEOUT_SECONDS)
+        attempts = getattr(self.reader, "attempts", 1)
+        raw = None
+        for attempt in range(1, attempts + 1):
+            left = remaining - (perf_counter() - started)
+            if left < 5:
+                return None, perf_counter() - started, {"error": "TimeoutError", "attempts": attempt - 1}
+            try:
+                async with asyncio.timeout(min(limit, left)):
+                    raw = await self.reader(reader_context(state, policy, hint))
+                break
+            except (TimeoutError, httpx.HTTPError, ValueError) as error:
+                logger.warning(
+                    "Model read for %s unavailable (%s, attempt %s of %s)",
+                    state.get("action_id"),
+                    type(error).__name__,
+                    attempt,
+                    attempts,
+                )
+                if attempt == attempts:
+                    return (
+                        None,
+                        perf_counter() - started,
+                        {"error": type(error).__name__, "attempts": attempt},
+                    )
         reading = self.checked_read(state, policy, source_text, raw)
         returned = {"raw": raw}
         if reading is not None and reading.open_questions:
@@ -492,6 +530,7 @@ class TurnGraph:
             today=datetime.now(UTC).date(),
             current_items=((state.get("previous_deal") or {}).get("terms") or {}).get("deliverables"),
             trusted=getattr(self.reader, "mode", "always") == "always",
+            **earlier_evidence(state, source_text),
         )
         if reading is not None:
             reading.full_package = getattr(self.reader, "mode", "always") == "always"

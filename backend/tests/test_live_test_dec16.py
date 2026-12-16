@@ -99,3 +99,97 @@ def test_a_format_named_by_its_label_is_its_code():
     other = {"package": {"quote": "q", "items": [{"format": "podcast", "quantity": 1}]}}
     assert with_format_codes(other, LUCIA)["package"]["items"][0]["format"] == "podcast"
     assert with_format_codes({"act": "other"}, LUCIA) == {"act": "other"}
+
+
+# --- A turn the reader could not read is picked up by the next one (C4) -----------------
+
+OPENING = "hiii lucia!! were lotus mats, we make eco yoga mats 🧘‍♀️ we wanna do a reeel + stoires set with u, budjet is arround 1500 usd"
+TURN_360 = {
+    "package": {
+        "quote": "we wanna do a reeel + stoires set with u",
+        "items": [
+            {"format": "instagram_reel", "quantity": 1, "quote": "a reeel"},
+            {"format": "stories_set_of_three", "quantity": 1, "quote": "stoires set"},
+        ],
+    },
+    "category": {"code": "other", "quote": "we make eco yoga mats", "product": "eco yoga mats"},
+    "paid_usage": {"days": 0, "quote": "no ads just organic posting"},
+    "content_language": {"code": "es", "quote": "in spnish"},
+    "publication_date": {"day": 20, "month": 2, "year": None, "quote": "goign live febuary 20th"},
+}
+EVERYTHING = frozenset({"deliverables", "publication_date", "category", "content_language"})
+
+
+def test_a_missing_fact_may_be_quoted_from_an_earlier_message():
+    reading = read(TURN_360, TYPOS, earlier=OPENING, missing=EVERYTHING)
+    assert reading.dropped == []
+    assert [line["code"] for line in reading.deliverables] == ["instagram_reel", "stories_set_of_three"]
+    assert reading.category == "other"
+    assert (reading.publication_date, reading.content_language) == (date(2027, 2, 20), "es")
+
+
+def test_a_fact_the_deal_has_only_changes_on_the_latest_message():
+    reading = read(TURN_360, TYPOS, earlier=OPENING, missing=EVERYTHING - {"deliverables", "category"})
+    assert reading.deliverables is None and sorted(reading.dropped) == ["category", "package"]
+
+
+def test_the_typo_brief_is_quoted_once_the_second_turn_is_read():
+    """C4 on the deploy: the first read timed out and the agent asked for the same three facts
+    three times. Read on the second turn, the deal is priced."""
+    from datetime import UTC, datetime
+
+    from app.challenge import negotiation
+
+    now = datetime(2026, 12, 16, tzinfo=UTC)
+    lucia = PROFILES["lucia"]
+    first = negotiation.negotiate(OPENING, 1, lucia, now, language="en")
+    reading = read(TURN_360, TYPOS, earlier=OPENING, missing=EVERYTHING)
+    reading.full_package = True
+    second = negotiation.negotiate(
+        TYPOS, 2, lucia, now, previous=first["sheet"], language="en",
+        model_reading=reading, last_reply=first["reply"],
+    )  # fmt: skip
+    terms = second["sheet"]["terms"]
+    assert [line["code"] for line in terms["deliverables"]] == ["instagram_reel", "stories_set_of_three"]
+    assert (terms["publication_date"], terms["content_language"]) == ("2027-02-20", "es")
+    assert "publication date" not in second["reply"] and "content language" not in second["reply"]
+
+
+def reader_that(*results):
+    calls = []
+
+    async def reader(context):
+        calls.append(context)
+        result = results[len(calls) - 1]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    reader.calls, reader.mode, reader.attempts, reader.timeout_seconds = calls, "always", 2, 12
+    return reader
+
+
+def model_read(reader):
+    import asyncio
+
+    from app.challenge.workflow import TurnGraph
+
+    state = {
+        "action_id": "a",
+        "transcript": [{"role": "brand", "text": "One Reel in Spanish please"}],
+        "previous_deal": None,
+    }
+    graph = TurnGraph(None, None, None, reader, None)
+    return asyncio.run(graph.model_read(state, PROFILES["lucia"], "One Reel in Spanish please"))
+
+
+def test_a_read_that_times_out_is_tried_once_more():
+    reader = reader_that(TimeoutError(), {"act": "other", "intent": "business", "language": "en"})
+    reading, _, returned = model_read(reader)
+    assert reading is not None and len(reader.calls) == 2 and "error" not in returned
+
+
+def test_two_failed_reads_leave_the_turn_to_the_grammar():
+    reader = reader_that(TimeoutError(), TimeoutError())
+    reading, _, returned = model_read(reader)
+    assert reading is None and returned == {"error": "TimeoutError", "attempts": 2}

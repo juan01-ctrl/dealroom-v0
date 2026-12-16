@@ -37,6 +37,9 @@ def drafting_enabled(provider: str, setting: str) -> bool:
     return provider == "claude"
 
 
+CLAUDE_READ_TIMEOUT_SECONDS = 12
+
+
 def reading_mode(provider: str, setting: str | None) -> str:
     """READER_MODE: always, gated or off.
 
@@ -63,6 +66,9 @@ def model_checks(client, provider: str, model: str, api_key: str | None):
     if mode != "off":
         reader = model_reader(client, provider, model, api_key=api_key)
         reader.mode = mode
+        if provider == "claude":
+            # A healthy turn on the hosted model takes a few seconds end to end.
+            reader.timeout_seconds, reader.attempts = CLAUDE_READ_TIMEOUT_SECONDS, 2
         contract_mode = os.getenv("READING_CONTRACT", "off")
         if contract_mode in {"shadow", "on"}:
             # The reading contract reads every turn too: one more call a turn. In shadow only its
@@ -89,7 +95,7 @@ def worker_concurrency(provider: str, setting: str | None) -> int:
     """
     if setting:
         return max(1, min(int(setting), 16))
-    return 4 if provider == "claude" else 1
+    return 8 if provider == "claude" else 1
 
 
 # An idle loop is woken by the database (audit plan 4.2) and still reads the queue this often:

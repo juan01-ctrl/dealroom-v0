@@ -47,7 +47,7 @@ def finish(url, job_id):
 @pytest.mark.parametrize(
     ("provider", "setting", "expected"),
     [
-        ("claude", None, 4),
+        ("claude", None, 8),
         ("local", None, 1),
         ("local", "3", 3),
         ("claude", "0", 1),

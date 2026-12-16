@@ -15,8 +15,8 @@ gaps, under three rules:
 
 import re
 from datetime import date
-from difflib import get_close_matches
 from decimal import Decimal, InvalidOperation
+from difflib import get_close_matches
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -201,19 +201,59 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip(" \"'")
 
 
-MONTH_NAMES = (
-    "january february march april june july august september october november december "
-    "enero febrero marzo abril mayo junio julio agosto septiembre setiembre octubre noviembre "
-    "diciembre"
-).split()
+MONTH_NAMES = [
+    "january",
+    "february",
+    "march",
+    "april",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "enero",
+    "febrero",
+    "marzo",
+    "abril",
+    "mayo",
+    "junio",
+    "julio",
+    "agosto",
+    "septiembre",
+    "setiembre",
+    "octubre",
+    "noviembre",
+    "diciembre",
+]
 LANGUAGE_NAMES = sorted(
     {name.casefold() for english, spanish, _ in LANGUAGES.values() for name in (english, spanish)}
 )
-FORMAT_NAMES = (
-    "reel reels story stories historia historias tiktok tiktoks short shorts integration "
-    "integrations integración integraciones dedicated dedicado dedicada twitch mention mentions "
-    "mención menciones"
-).split()
+FORMAT_NAMES = [
+    "reel",
+    "reels",
+    "story",
+    "stories",
+    "historia",
+    "historias",
+    "tiktok",
+    "tiktoks",
+    "short",
+    "shorts",
+    "integration",
+    "integrations",
+    "integración",
+    "integraciones",
+    "dedicated",
+    "dedicado",
+    "dedicada",
+    "twitch",
+    "mention",
+    "mentions",
+    "mención",
+    "menciones",
+]
 
 
 def respelled(quote: str, names: list[str]) -> str:
@@ -576,8 +616,15 @@ def validate_read(
     today: date | None = None,
     current_items: list[dict] | None = None,
     trusted: bool = False,
+    earlier: str = "",
+    missing: frozenset[str] = frozenset(),
 ) -> ModelReading | None:
     """Keep only the parts of the model's reading that the message itself supports.
+
+    ``earlier``, ``missing``: a field the deal still lacks may be quoted from one of the
+    brand's earlier messages. A turn the reader could not read (a timeout) leaves facts the
+    brand has already given; the next reading picks them up instead of the brand being asked
+    again. A field the deal already has only changes on the latest message's own words.
 
     ``trusted``: Claude read the whole turn. Its values still have to be in the message (the
     quote, and the number or date in the quote), but code no longer asks for the exact words a
@@ -589,6 +636,11 @@ def validate_read(
     it is one of the values the brand stated (conflicts.py).
     """
     message = current_message_text(message)
+    wider = f"{earlier}\n{message}" if earlier else message
+
+    def said(field: str) -> str:
+        return wider if field in missing else message
+
     if not raw:
         return None
     try:
@@ -603,10 +655,11 @@ def validate_read(
         act = "pushback"
     reading = ModelReading(act=act, accept_target=read.accept_target)
     if read.package:
+        source = said("deliverables")
         conditional = first_match(
-            CONDITIONAL, clause_of(read.package.quote, message) if trusted else message
+            CONDITIONAL, clause_of(read.package.quote, source) if trusted else source
         )
-        items = None if conditional else valid_package(read.package, message, rates, current_items)
+        items = None if conditional else valid_package(read.package, source, rates, current_items)
         if items:
             reading.deliverables, reading.deliverables_quote = items, read.package.quote
         else:
@@ -637,15 +690,16 @@ def validate_read(
             reading.dropped.append("budget")
     # "Tomorrow I'll confirm whether…": a date the brand gives its own answer is not the
     # publication date.
+    dated = said("publication_date")
     if (
         read.publication_date
         and not first_match(CONDITIONAL, message)
         and not inside(
-            normalize(message).find(normalize(read.publication_date.quote)),
-            confirmation_spans(normalize(message)),
+            normalize(dated).find(normalize(read.publication_date.quote)),
+            confirmation_spans(normalize(dated)),
         )
     ):
-        value, issue = valid_date(read.publication_date, message, today)
+        value, issue = valid_date(read.publication_date, dated, today)
         if value:
             reading.publication_date = value
             reading.publication_date_quote = read.publication_date.quote
@@ -654,13 +708,13 @@ def validate_read(
         else:
             reading.dropped.append("publication_date")
     if read.category:
-        category = valid_category(read.category, message)
+        category = valid_category(read.category, said("category"))
         if category:
             reading.category, reading.category_quote = category, read.category.quote
         else:
             reading.dropped.append("category")
     if read.content_language:
-        language, issue = valid_language(read.content_language, message)
+        language, issue = valid_language(read.content_language, said("content_language"))
         if language:
             reading.content_language = language
             reading.content_language_quote = read.content_language.quote
