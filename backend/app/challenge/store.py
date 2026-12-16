@@ -14,7 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from .agreements import Agreements, agreement_view, firm_terms
 from .approval_policy import creator_fingerprint, policy_matches
 from .approvals import ApprovalStore, Conflict, Missing
-from .conditions import close_blocker, same_offer
+from .conditions import close_blocker, same_offer, usage_option
 from .creator_workspace import CreatorWorkspace
 from .deal_sheet import DealSheet, turn_flags, with_turn_flags
 from .grammar.common import current_message_text
@@ -817,10 +817,12 @@ class ChatStore:
                     ),
                     "",
                 )
-                if accepts_standing_usage_offer(text, DealSheet.model_validate(current)) and same_offer(
-                    sheet.get("quote"), current.get("quote")
-                ):
-                    current = current | {"pending_question": None}
+                if (
+                    accepts_standing_usage_offer(text, DealSheet.model_validate(current))
+                    and same_offer(sheet.get("quote"), current.get("quote"))
+                ) or same_offer(sheet.get("quote"), usage_option(current)):
+                    # The standing price, or the paid option the last reply priced in full.
+                    current = current | {"pending_question": None, "usage_option": usage_option(current)}
             if (
                 not source_offer
                 or not current
@@ -829,7 +831,7 @@ class ChatStore:
                 or close_blocker(current, revision_id=source_offer, now=datetime.now(UTC))
                 or not any(
                     same_offer(sheet.get("quote"), current.get(key))
-                    for key in ("quote", "scope_alternative")
+                    for key in ("quote", "scope_alternative", "usage_option")
                 )
             ):
                 await self.finish_reply(
@@ -902,11 +904,22 @@ class ChatStore:
             previous = action.get("previous_deal") or {}
             if close_blocker(sheet) or previous.get("pending_conditions"):
                 return False
-            if previous.get("quote") and not any(
-                same_offer(sheet["quote"], previous.get(key)) for key in ("quote", "scope_alternative")
+            option = usage_option(previous)
+            paid_option = same_offer(sheet["quote"], option) and outcome.get(
+                "source_offer"
+            ) == previous.get("offer_id")
+            if (
+                previous.get("quote")
+                and not paid_option
+                and not any(
+                    same_offer(sheet["quote"], previous.get(key))
+                    for key in ("quote", "scope_alternative")
+                )
             ):
                 return False
-            if (previous.get("pending_question") or {}).get("kind") == "choose_usage":
+            if (previous.get("pending_question") or {}).get(
+                "kind"
+            ) == "choose_usage" and not paid_option:
                 text = next(
                     (row["text"] for row in reversed(action["transcript"]) if row["role"] == "brand"), ""
                 )

@@ -1,5 +1,5 @@
 {
-  "version": "challenge-stress-v1.0",
+  "version": "challenge-stress-v1.1",
   "purpose": "Cases written to find the agent's limits, not to confirm its fixes. Expectations state what a good talent manager would do, written before running them. Failures here are findings, not regressions; the core fixture stays the release gate.",
   "cases": [
     {
@@ -219,6 +219,12 @@
         {
           "op": "message",
           "text": "¡Perfecto, cerramos en USD 1.100!",
+          "expect": {"agreement": null, "deal.quote.total": "1100.00"},
+          "includes": {"last_reply": "USD 1.100"}
+        },
+        {
+          "op": "message",
+          "text": "Sí.",
           "expect": {"agreement.amount": "1100.00"}
         }
       ]

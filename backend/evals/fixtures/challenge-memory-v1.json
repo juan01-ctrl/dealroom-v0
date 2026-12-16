@@ -1,5 +1,5 @@
 {
-  "version": "challenge-memory-v1.0",
+  "version": "challenge-memory-v1.1",
   "purpose": "Multi-turn memory: each case states the package once and then changes, questions or closes it in later turns. Every step checks that what the brand said earlier is still on the deal sheet, and that a follow-up changes only what it names.",
   "cases": [
     {
@@ -22,22 +22,20 @@
           "expect": {
             "deal.status": "quoted",
             "deal.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}],
-            "deal.quote.offer_terms.paid_usage_days": 60,
-            "deal.quote.offer_terms.usage_territory": "worldwide",
-            "deal.quote.offer_terms.usage_deliverables": ["instagram_reel"],
             "deal.quote.offer_terms.publication_date": "{day60}",
             "deal.quote.offer_terms.content_language": "es",
             "deal.quote.offer_terms.payment_days": 30,
-            "deal.quote.paid_usage": "720.00",
-            "deal.quote.total": "2370.00"
+            "deal.quote.total": "1650.00"
           },
-          "includes": {"last_reply": "for an Instagram Reel only"}
+          "includes": {"last_reply": "USD 2,370 in total"}
         },
         {
           "op": "message",
           "text": "Deal at $2,370.",
           "expect": {
             "agreement.amount": "2370.00",
+            "agreement.terms.paid_usage_days": 60,
+            "agreement.terms.usage_territory": "worldwide",
             "agreement.terms.usage_deliverables": ["instagram_reel"],
             "agreement.terms.deliverables": [{"code": "instagram_reel", "quantity": 1}, {"code": "stories_set_of_three", "quantity": 1}]
           }

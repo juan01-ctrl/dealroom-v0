@@ -9,7 +9,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .approval_policy import fingerprint, guidance_amount, guidance_note
-from .conditions import close_blocker, same_offer, update_conditions
+from .conditions import close_blocker, same_offer, update_conditions, usage_option
 from .conflicts import DATED, Conflicts, budget_text, find_conflicts, stated_counts
 from .contract import contract_target
 from .deal_sheet import (
@@ -3589,7 +3589,16 @@ def usage_choice_turn(source: str, prior: DealSheet, args, kwargs) -> dict | Non
         )
         selected = {"terms": offered, "displayed_total": paid_total, "usage_choice": True}
         kwargs = kwargs | {"previous": cleared.model_dump(mode="json"), "scope_request": selected}
-        return read_and_price(*args, **kwargs)
+        outcome = read_and_price(*args, **kwargs)
+        if (
+            named_paid
+            and outcome["sheet"].get("status") == "quoted"
+            and same_offer(outcome["sheet"].get("quote"), usage_option(prior.model_dump(mode="json")))
+        ):
+            # "Deal at $2,370" names the paid option our last reply priced, terms and total:
+            # the brand has seen exactly what it accepts, as with the smaller package.
+            outcome |= {"accept": True, "published_option": True, "source_offer": prior.offer_id}
+        return outcome
     keep = organic or closing
     lapsed = not keep and question.asked >= MAX_ASKS
     if keep or lapsed:
@@ -3807,7 +3816,11 @@ def negotiate(*args, **kwargs):
         revised_price(sheet, outcome["accept_amount"])
     quote = sheet.get("quote")
     revised = quote and not same_offer(quote, prior.quote)
-    alternative = outcome.get("accept") and same_offer(quote, prior.scope_alternative)
+    # An option our last reply priced in full (the smaller package, the paid usage) is not a
+    # revision the brand has not seen: naming it closes it.
+    alternative = outcome.get("accept") and (
+        same_offer(quote, prior.scope_alternative) or outcome.get("published_option")
+    )
     if (
         revised
         and not alternative

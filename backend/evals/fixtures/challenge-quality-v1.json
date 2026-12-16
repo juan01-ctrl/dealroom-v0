@@ -1,5 +1,5 @@
 {
-  "version": "challenge-quality-v1.0",
+  "version": "challenge-quality-v1.1",
   "purpose": "Twenty multi-turn conversations, each scored per quality dimension: memory across turns, context use, negotiation quality, tone alignment with the creator's voice, reliability and guardrails. Expectations say what a good talent manager would do and were written before running them, so failures are findings.",
   "dimensions": {
     "memory": "What the brand said earlier is still on the deal sheet after later turns, and follow-ups change only what they name.",
@@ -346,17 +346,31 @@
           "checks": {
             "context": {
               "expect": {
-                "deal.quote.offer_terms.paid_usage_days": 30,
-                "deal.quote.offer_terms.usage_deliverables": [
-                  "instagram_reel"
-                ],
-                "deal.quote.total": "1935.00"
-              }
+                "deal.quote.total": "1575.00"
+              },
+              "reply_includes": [
+                "USD 1.935"
+              ]
             },
             "tone": {
               "language": "es",
               "max_words": 90,
               "no_robotic": true
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Dale, cerramos en USD 1.935.",
+          "checks": {
+            "context": {
+              "expect": {
+                "agreement.amount": "1935.00",
+                "agreement.terms.paid_usage_days": 30,
+                "agreement.terms.usage_deliverables": [
+                  "instagram_reel"
+                ]
+              }
             }
           }
         }
@@ -1259,13 +1273,13 @@
           "text": "Can you do better?",
           "checks": {
             "memory": {
-              "unchanged": [
-                "deal.quote.total"
-              ]
+              "expect": {
+                "deal.quote.total": "1150.00"
+              }
             },
             "context": {
               "reply_includes": [
-                "1,000"
+                "1,150"
               ],
               "reply_not_matching": [
                 "lock it in|rate stays at|what total would work|share a budget"

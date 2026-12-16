@@ -100,10 +100,31 @@ def test_naming_the_organic_price_with_a_deal_closes_it():
     assert closed.get("accept") and (total(closed), usage(closed)) == ("2850.00", 0)
 
 
-def test_naming_the_paid_price_selects_it_without_closing():
-    _, selected = conversation(INQUIRIES[0], "Deal at $3,705.")
-    assert not selected.get("accept")
-    assert (total(selected), usage(selected)) == ("3705.00", 30)
+def test_naming_the_paid_price_with_a_deal_closes_it():
+    # The reply priced the paid option in full, so "Deal at $3,705" accepts terms the brand
+    # has seen, as "Deal at $2,850" does for the organic one (memory eval M01).
+    _, closed = conversation(INQUIRIES[0], "Deal at $3,705.")
+    assert closed.get("accept")
+    assert (total(closed), usage(closed)) == ("3705.00", 30)
+
+
+def test_stored_paid_deal_records_one_agreement_on_the_paid_terms(conversation):
+    chat = conversation()
+    chat.say(PACKAGE)
+    chat.say(INQUIRIES[0])
+    chat.say("Deal at $3,705.")
+    assert len(agreements(chat)) == 1
+    assert chat.agreement["amount"] == "3705.00"
+    assert chat.agreement["terms"]["paid_usage_days"] == 30
+
+
+@pytest.mark.parametrize("message", ["Deal at $3,600.", "Deal at $3,705 if approved."])
+def test_a_paid_deal_off_the_priced_option_records_nothing(conversation, message):
+    chat = conversation()
+    chat.say(PACKAGE)
+    chat.say(INQUIRIES[0])
+    chat.say(message)
+    assert agreements(chat) == []
 
 
 def test_a_refusal_keeps_the_offer():
