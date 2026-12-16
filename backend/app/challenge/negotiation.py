@@ -25,6 +25,7 @@ from .deal_sheet import (
 )
 from .dialog import DECLINE, MAX_ASKS, STANDING_OFFER, YES_OPENER, package_question
 from .drafting import money_values
+from .evidence import supports_amount
 from .fields import FieldIssue, nonexistent_date
 from .grammar.categories import (
     GENERIC_CATEGORIES,
@@ -1709,6 +1710,12 @@ def read_turn(
             # period on the deal stands. Asking again every turn would stall the negotiation.
             settled.add("paid_usage_days")
     zero_budget = read_budget(source, previous, patch, unresolved, ours, said_before, model_reading)
+    if candidate := patch.get("brand_amount"):
+        value, quote = candidate
+        if value and not supports_amount(source, value, quote):
+            patch.pop("brand_amount")
+            if patch.get("noncash_description") == (None, quote):
+                patch.pop("noncash_description")
     if (
         previous.terms.deliverables
         and not previous.terms.content_language
