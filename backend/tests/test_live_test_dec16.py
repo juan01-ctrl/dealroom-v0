@@ -193,3 +193,41 @@ def test_two_failed_reads_leave_the_turn_to_the_grammar():
     reader = reader_that(TimeoutError(), TimeoutError())
     reading, _, returned = model_read(reader)
     assert reading is None and returned == {"error": "TimeoutError", "attempts": 2}
+
+
+# --- A right added to items is not more items (C8) ---------------------------------------
+
+
+def shorts_then(message, language="en"):
+    from datetime import UTC, datetime
+
+    from app.challenge import negotiation
+
+    now = datetime(2026, 12, 16, tzinfo=UTC)
+    tomas = PROFILES["tomas"]
+    brief = (
+        "Hi Tomás, Orbit VPN here. We need two YouTube Shorts in Spanish, going live "
+        "February 21, 2027. Organic, no exclusivity, net 30. Budget USD 1,500."
+    )
+    first = negotiation.negotiate(brief, 1, tomas, now, language="en")
+    return negotiation.negotiate(
+        message, 2, tomas, now, previous=first["sheet"], language=language, last_reply=first["reply"]
+    )["sheet"]
+
+
+def test_paid_usage_on_both_shorts_does_not_double_the_shorts():
+    """The deploy quoted 4 Shorts for USD 4,320; the brand asked for a right on the two it had."""
+    sheet = shorts_then("Also, please add 30 days of paid usage on both Shorts.")
+    assert sheet["terms"]["deliverables"] == [{"code": "youtube_short", "quantity": 2}]
+    assert sheet["terms"]["paid_usage_days"] == 30
+
+
+def test_paid_usage_on_both_shorts_in_spanish():
+    sheet = shorts_then("También sumen 30 días de pauta en los dos Shorts.", "es")
+    assert sheet["terms"]["deliverables"] == [{"code": "youtube_short", "quantity": 2}]
+    assert sheet["terms"]["paid_usage_days"] == 30
+
+
+def test_another_short_is_still_one_more():
+    sheet = shorts_then("Also add another Short.")
+    assert sheet["terms"]["deliverables"] == [{"code": "youtube_short", "quantity": 3}]

@@ -687,6 +687,20 @@ def restricts_items(source: str) -> bool:
     )
 
 
+def right_on_items(source: str) -> bool:
+    """ "add 30 days of paid usage on both Shorts": the items named are what the right applies
+    to, never more items, even in a sentence that says "also"."""
+    return bool(
+        re.search(
+            r"\b(?:exclusivity|exclusividad|paid usage|pauta|uso pago|whitelisting|usage rights"
+            r"|derechos de uso)\b[^.!?;,]{0,20}?\b(?:on|to|for|across|en|sobre|para|a)\s+"
+            rf"(?:[\w-]+\s+){{0,3}}?{_ITEM}\b",
+            source,
+            re.IGNORECASE,
+        )
+    )
+
+
 def parse_scope_edit(
     source: str, current: "Terms | None" = None
 ) -> ScopeEdit | ScopeClarification | None:
@@ -757,7 +771,7 @@ def parse_scope_edit(
             NEGATED_SCOPE, re.sub(NO_EXCLUSIVITY, "", source, flags=re.IGNORECASE)
         ):
             lines = resolve_references(lines, source, current)
-            if codes and is_addition(source):
+            if codes and is_addition(source) and not right_on_items(source):
                 # "I want an IG Reel as well", "otro TikTok": joins the package on the table.
                 return ScopeEdit(operation="add", items=lines, source=span)
             if (
