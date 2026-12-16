@@ -2977,6 +2977,20 @@ def cover_questions(
             # for the creator, so the model's topic must not note it again (it did in a retest).
             answered_here.add(question)
             continue
+        if (
+            reply
+            and pushes_on_price(source)
+            and first_match(r"\b(?:send|share|enviar|mandar|compartir)\b", question)
+            and first_match(r"\b(?:media kit|kit de prensa)\b", question)
+        ):
+            working_answers.append(
+                voice.pick(
+                    "I don't have a media kit to send here.",
+                    "No tengo un media kit para mandar desde acá.",
+                )
+            )
+            answered_here.add(question)
+            continue
         if working := working_answer(question, voice, quoted_formats(quote), tool_answers):
             # Her working terms or her data (tools.py) answer it: nothing to note or defer.
             if working not in reply and working not in working_answers:
@@ -4336,6 +4350,18 @@ def standing_offer_reply(turn: Turn):
     )
     preserve = turn.preserve
     if not (scope_request or requirements) and prior.status in {"quoted", "awaiting_review"}:
+        act = model_act(turn.model_reading)
+        if pushback_step_open(turn) and not leaves(source, act):
+            return None
+        if (
+            prior.status == "quoted"
+            and not (diff.new or diff.compensation_changed)
+            and "?" not in source
+            and first_match(r"^\s*(?:quick note|just a heads-up|solo para avisar)\s*[:—-]", source)
+        ):
+            return preserve(voice.pick("Thanks for the heads-up.", "Gracias por avisar.")) | {
+                "fixed_reply": True
+            }
         topic = information_topic(source)
         ack = acknowledgment_language(source)
         if (
@@ -4532,7 +4558,7 @@ def published_offer_reply(turn: Turn):
         if unchanged and "brand_amount" not in reading.patch and only_escalates(source):
             # "Please ask Lucía." with nothing to ask her: find out what to take to her.
             return preserve(voice.ask_what_to_pass())
-        pushing = model_act(turn.model_reading) in PRICE_ACTS
+        pushing = pushback_step_open(turn) or model_act(turn.model_reading) in PRICE_ACTS
         if (
             unchanged
             and "brand_amount" not in reading.patch
