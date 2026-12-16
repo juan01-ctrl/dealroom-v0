@@ -3025,7 +3025,7 @@ def quote_reply(
         scope_alternative(
             offered,
             policy,
-            0 if pricing.first_counter else pricing.stage,
+            alternative_stage(pricing, quote, offered, policy),
             pricing.budget,
             premium=pricing.premium,
         )
@@ -4484,7 +4484,6 @@ def attendance_reply(turn: Turn, settled: SettledRequirements):
         turn.now.date(),
         spanish=turn.language == "es",
         whole=not deliverables,
-        model=turn.model_reading,
         exclude=(voice.name,),
     )
     package = voice.package(turn.sheet.terms.deliverables) if turn.sheet.terms.deliverables else None
@@ -5152,6 +5151,16 @@ def cheaper_options(terms: Terms, policy: dict, limit: int = 2) -> list[dict]:
             options.append(quote)
     options.sort(key=lambda quote: Decimal(quote["total"]), reverse=True)
     return options[:limit]
+
+
+def alternative_stage(pricing: "Pricing", quote: dict, offered: Terms, policy: dict) -> int:
+    """The concession stage the smaller package is priced at.
+
+    It carries only a discount the full package shows: "can you do better?" with no new number
+    holds the price, so it never cheapens the alternative either (live test, USD 1,200 to 1,135).
+    """
+    discounted = Decimal(quote["total"]) < Decimal(compute_quote(offered, policy, 0)["total"])
+    return pricing.stage if discounted and not pricing.first_counter else 0
 
 
 def scope_alternative(terms: Terms, policy: dict, stage: int, budget: Decimal, *, premium=Decimal(0)):

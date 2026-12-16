@@ -86,9 +86,6 @@ class ReadRequirement(BaseModel):
     quote: str = Field(min_length=1, max_length=180)
     # The brand drops a requirement it asked for earlier ("we don't need the travel anymore").
     withdrawn: bool = False
-    # in_person only: when and where the event is, as the brand states them.
-    event_date: "ReadDate | None" = None
-    event_location: str | None = Field(default=None, max_length=120)
 
 
 class ReadDate(BaseModel):
@@ -97,9 +94,6 @@ class ReadDate(BaseModel):
     month: int = Field(ge=1, le=12)
     day: int = Field(ge=1, le=31)
     quote: str = Field(min_length=1, max_length=120)
-
-
-ReadRequirement.model_rebuild()
 
 
 class ReadCategory(BaseModel):
@@ -697,25 +691,18 @@ def event_details(
     *,
     spanish: bool,
     whole: bool,
-    model: "ModelReading | None" = None,
     exclude: tuple[str, ...] = (),
 ) -> tuple[str | None, str | None]:
     """The event's date (ISO) and place, as the brand states them in this message.
 
-    The model's reading of an in-person request wins. Otherwise the sentences that name the
-    event are read; ``whole`` reads the entire message, for an answer to the question about
-    the event. A vague date ("next spring") is no date.
+    The sentences that name the event are read; ``whole`` reads the entire message, for an
+    answer to the question about the event. A vague date ("next spring") is no date. The
+    model flags the request itself; its date and place stay out of the model's schema, which
+    Claude's structured outputs could not compile with them (see test_live_test_findings).
     """
     from .grammar.dates import date_evidence
 
     when = where = None
-    for requirement in model.requirements if model else ():
-        if requirement.kind != "in_person" or requirement.withdrawn:
-            continue
-        stated = requirement.event_date
-        if stated and stated.year and date_exists(stated.year, stated.month, stated.day):
-            when = date(stated.year, stated.month, stated.day).isoformat()
-        where = requirement.event_location or where
     text = current_message_text(source)
     sentences = [part for part in re.split(r"(?<=[.!?;])\s+|\n+", text) if part.strip()]
     scoped = " ".join(part for part in sentences if whole or first_match(EVENT_CUE, part))
@@ -753,7 +740,10 @@ KIND_EVIDENCE: dict[RequirementKind, str] = {
 }
 REQUEST = (
     r"\b(?:needs?|want|require|must|has to|have to|include|add|send|provide|asking|requested|cover|also|"
-    r"necesit[ao]mos|queremos|pedimos|inclu[ií]r|sumar|entregar|requerimos)\b"
+    # The polite asks: "we'd love Lucía to attend", "we would like her at", "hoping she can".
+    r"(?:would|['’]d) (?:love|like)|love (?:for|to)|hop(?:e|ing)|invite|"
+    r"necesit[ao]mos|queremos|pedimos|inclu[ií]r|sumar|entregar|requerimos|"
+    r"nos (?:gustar|encantar)[ií]a|quer[ií]amos|quisi[eé]ramos|invitar\w*)\b"
 )
 WITHDRAW = (
     r"\b(?:drop|remove|exclude|skip|forget|without|no need for|don['’]t need|no longer need|"
