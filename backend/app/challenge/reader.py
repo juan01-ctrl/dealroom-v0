@@ -319,6 +319,10 @@ def valid_usage(usage: ReadUsage, message: str) -> int | None:
     return None
 
 
+# A numbered point at the start of a line: "10. We really want…", "2) Paid usage".
+LIST_MARKER = r"(?m)^[ \t]*([0-9]{1,3})[.)][ \t]+(?=[^\W\d])"
+
+
 def valid_budget(budget: ReadAmount, message: str) -> str | None:
     if not in_message(budget.quote, message):
         return None
@@ -342,6 +346,10 @@ def valid_budget(budget: ReadAmount, message: str) -> str | None:
     digit = re.search(r"[0-9]", normalize(budget.quote))
     figure = start + (digit.start() if digit else 0)
     if inside(figure, hypothetical_spans(text)):
+        return None
+    # "10. We really want both…": a list marker pasted with the message numbers a point, it
+    # is not an amount.
+    if any(marker.start(1) == figure for marker in re.finditer(LIST_MARKER, text)):
         return None
     # As in the grammar, a reported figure gives way only to one the brand names itself.
     own = [m for m in re.finditer(r"[0-9][0-9.,]*[0-9]|[0-9]{3,}", text) if m.start() != figure]

@@ -60,6 +60,7 @@ from .grammar.intent import (
     looks_like_nonsense,
     objects_to_price,
     rights_transfer,
+    walks_away,
 )
 from .grammar.money import MAX_BRAND_AMOUNT, cash_is_qualified, injected_spans
 from .grammar.numbers import spoken_amounts
@@ -338,6 +339,7 @@ def brand_sheet(sheet: dict | None) -> dict | None:
     view.pop("counter_budget_blocked", None)
     # Negotiation flags: whether a final offer was already countered or held.
     view.pop("final_countered", None)
+    view.pop("pushed_back", None)
     view.pop("payment_countered", None)
     view.pop("pending_question", None)
     view.pop("pending_conditions", None)
@@ -519,6 +521,27 @@ PUSHBACK = (
     r"better (?:price|rate|deal|offer)|"
     r"caro|mejor precio|m[aá]s barato|descuento|rebaja|pueden hacer|podr[ií]an hacer|m[aá]ximo|tope|solo tenemos)\b"
 )
+
+
+def held_price(sheet, previous, offered, policy, source, stage, priced_total) -> Decimal:
+    """No new number from the brand: our price for the same package stays where we left it.
+
+    Two exceptions. A push on our price with a reachable budget ("can you do better?") earns
+    the one step `price_stage` grants per package, in USD 25 steps; an amendment prices only
+    what it adds, so it has none. And a standing figure the brand declares final ("that's our
+    final offer") is taken when the floors allow it.
+    """
+    published = previous.published_price
+    amount = Decimal(published.quote["total"])
+    if stage > published.stage and priced_total < amount and not previous.baseline_frozen:
+        stepped = (priced_total / COUNTER_STEP).to_integral_value(rounding=ROUND_CEILING)
+        amount = min(amount, stepped * COUNTER_STEP)
+        sheet.pushed_back = True
+    standing = Decimal(previous.highest_brand_amount or "0")
+    firm = standing and is_firm_offer(source) and not counter_blocked(source, policy)
+    if firm and standing >= floor_total(offered, policy):
+        amount = min(amount, standing)
+    return amount
 
 
 def price_stage(
@@ -1272,6 +1295,9 @@ class Pricing:
     retains_first_counter: bool
     # A final offer under the floor, held: the reply offers to take it to the creator.
     held_offer: str | None = None
+    # The step came from the brand pushing back on our price, not from a number it named: the
+    # smaller package keeps the price it was shown.
+    pushed: bool = False
 
 
 def take_last_word(patch: dict, unresolved: set, conflicts: Conflicts) -> None:
@@ -2067,9 +2093,11 @@ def price(
     if not same_package:
         sheet.concession_anchor = None
         sheet.final_countered = None
+        sheet.pushed_back = None
     else:
         # A final offer countered or held stays so while the package does, across turns.
         sheet.final_countered = sheet.final_countered or previous.final_countered
+        sheet.pushed_back = sheet.pushed_back or previous.pushed_back
     budget = max(latest, highest) if latest else Decimal(0)
     # A figure is a budget for the package it was named for. Measured against that package
     # (not the last quote), it stays stale after the scope grows and then shrinks part-way:
@@ -2138,14 +2166,7 @@ def price(
         and "brand_amount" not in reading.patch
         and not (scope_request or reasons or first_turn)
     ):
-        # No new number: our price for the same package stays where we left it, unless the
-        # brand declares its standing figure final ("that's our final offer") and the floors
-        # allow it.
-        amount = Decimal(published.quote["total"])
-        standing = Decimal(previous.highest_brand_amount or "0")
-        firm = standing and is_firm_offer(source) and not counter_blocked(source, policy)
-        if firm and standing >= floor_total(offered, policy):
-            amount = min(amount, standing)
+        amount = held_price(sheet, previous, offered, policy, source, stage, priced_total)
 
     # Publish discounts as a single adjustment against the rate-card breakdown.
     quote = list_quote
@@ -2186,6 +2207,7 @@ def price(
         opening_counter,
         retains_first_counter,
         held_offer,
+        bool(sheet.pushed_back),
     )
 
 
@@ -3069,22 +3091,18 @@ def quote_reply(
         and not names_other_amount(source, quote["total"])
     ):
         return voice.recap(offered, quote["total"], confirmed=True, notes=sheet.brief_notes)
-    if (
-        previous_quote
-        and unchanged
-        and pushback
-        and not terms.brand_amount
-        and not (breakdown or recap)
-        and quote["total"] == previous_quote.get("total")
-    ):
-        # The budget is asked for once; a second objection with no number gets the next step.
-        total = voice.usd(quote["total"])
-        said = last_reply or ""
-        if voice.invite_budget(total, again=True) in said:
-            return voice.rate_stays(total)
-        if "I hear you." in said or "Entiendo." in said or voice.invite_budget(total) in said:
-            return voice.invite_budget(total, again=True)
-        return voice.price_objection(total, offered, cheaper_options(offered, policy))
+    if previous_quote and unchanged and pushback and not (breakdown or recap):
+        if again := pushed_again(voice, sheet, offered, quote, previous_quote):
+            return again
+        if not terms.brand_amount and quote["total"] == previous_quote.get("total"):
+            # The budget is asked for once; a second objection with no number gets the next step.
+            total = voice.usd(quote["total"])
+            said = last_reply or ""
+            if voice.invite_budget(total, again=True) in said:
+                return voice.rate_stays(total)
+            if "I hear you." in said or "Entiendo." in said or voice.invite_budget(total) in said:
+                return voice.invite_budget(total, again=True)
+            return voice.price_objection(total, offered, cheaper_options(offered, policy))
     if breakdown:
         detail = voice.breakdown(brand_quote(quote))
         if previous_quote and unchanged:
@@ -4167,6 +4185,17 @@ class Turn:
         return f"{reply.rstrip()}\n\n{notes}"
 
 
+def pushback_step_open(turn: Turn) -> bool:
+    """Whether this turn's push on our price earns the one step `price_stage` grants per package."""
+    prior = turn.prior
+    published = prior.published_price
+    if not (published and published.quote) or prior.status != "quoted" or prior.baseline_frozen:
+        # An amendment prices only what it adds to a recorded deal: no room to push on.
+        return False
+    stage = price_stage(prior.terms, prior, set(), turn.policy, source=turn.source)
+    return stage > published.stage
+
+
 def standing_offer_reply(turn: Turn):
     """An offer is on the table and the turn changes nothing: answer it and leave the offer."""
     source, prior, diff, voice = turn.source, turn.prior, turn.diff, turn.voice
@@ -4209,6 +4238,10 @@ def standing_offer_reply(turn: Turn):
                 return preserve(voice.why_held(reasons))
             return preserve(voice.review_pending(again=prior.said("review_pending")))
         if prior.quote and not is_withdrawal(source):
+            if pushback_step_open(turn) and not walks_away(source):
+                # The first push on our price with a reachable budget earns a step: it is
+                # priced below, not answered with a request for a final number or a goodbye.
+                return None
             if feedback := budget_feedback(source):
                 budget = prior.terms.brand_amount
                 reviewable = budget is not None and Decimal(budget) >= LOWBALL_SHARE * Decimal(
@@ -5162,6 +5195,20 @@ def cheaper_options(terms: Terms, policy: dict, limit: int = 2) -> list[dict]:
     return options[:limit]
 
 
+def pushed_again(voice, sheet, offered, quote, previous_quote) -> str | None:
+    """A push after the one it earned a step: ask for the brand's final number or a smaller
+    scope, instead of restating the same price."""
+    budget = sheet.terms.brand_amount
+    if not (sheet.pushed_back and budget and Decimal(budget) < Decimal(quote["total"])):
+        return None
+    if quote["total"] != previous_quote.get("total"):
+        return None
+    reply = voice.price_feedback_again(quote["total"], budget, True)
+    if sheet.scope_alternative:
+        reply += " " + voice.alternative(offered, sheet.scope_alternative)
+    return reply
+
+
 def alternative_stage(pricing: "Pricing", quote: dict, offered: Terms, policy: dict) -> int:
     """The concession stage the smaller package is priced at.
 
@@ -5169,7 +5216,10 @@ def alternative_stage(pricing: "Pricing", quote: dict, offered: Terms, policy: d
     holds the price, so it never cheapens the alternative either (live test, USD 1,200 to 1,135).
     """
     discounted = Decimal(quote["total"]) < Decimal(compute_quote(offered, policy, 0)["total"])
-    return pricing.stage if discounted and not pricing.first_counter else 0
+    if not discounted or pricing.first_counter:
+        return 0
+    # The step a push on the full package earned is not a discount on the smaller one.
+    return max(0, pricing.stage - int(pricing.pushed))
 
 
 def scope_alternative(terms: Terms, policy: dict, stage: int, budget: Decimal, *, premium=Decimal(0)):

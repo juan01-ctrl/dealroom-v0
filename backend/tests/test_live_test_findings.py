@@ -79,18 +79,21 @@ def test_asking_for_a_better_price_without_a_number_keeps_the_smaller_package_pr
     chat = conversation(creator="lucia")
     first = chat.say(BRIEF)
     assert "USD 1,200" in first, first
-    chat.say("That's too high for us.")
+    stepped = chat.say("That's too high for us.")
+    assert "USD 1,575" in stepped, stepped
     again = chat.say("We really want both the Reel and the Stories. Can you do better?")
-    assert "USD 1,650" in again, again
+    # One step per package: the second push asks for a final number, it does not move again.
+    assert "USD 1,575" in again, again
     assert "USD 1,135" not in again, again
     assert chat.snapshot["deal"]["scope_alternative"]["total"] == "1200.00"
 
 
 def test_turning_down_the_price_keeps_the_smaller_package_in_view(conversation):
-    # "That's too high for us" is a polite no, so it gets a gracious close; but the price is the
-    # reason, and the smaller package already offered fits the brand's budget. Dropping it
-    # left the brand with nothing to answer (live test, turn 3).
-    for message in ("That's too high for us.", "That's too expensive for us, we'll pass."):
+    # A no that walks away gets a gracious close; but the price is the reason, and the smaller
+    # package already offered fits the brand's budget. Dropping it left the brand with nothing
+    # to answer (live test, turn 3). "That's too high for us" alone is a push on the price, not
+    # a goodbye: test_pulso_negotiation covers it.
+    for message in ("That's too expensive for us, we'll pass.", "Too expensive for us, we'll pass."):
         chat = conversation(creator="lucia")
         chat.say(BRIEF)
         reply = chat.say(message)
