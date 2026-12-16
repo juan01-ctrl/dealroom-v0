@@ -159,3 +159,37 @@ def install_oidc(
         response.delete_cookie(SESSION_COOKIE, secure=True, httponly=True, samesite="lax")
         response.delete_cookie(CSRF_COOKIE, secure=True, samesite="lax")
         return response
+
+
+IP_REQUESTS_PER_MINUTE = 300
+PRINCIPAL_REQUESTS_PER_MINUTE = 120
+
+
+async def may_make_request(store, request: Request, principal: Principal | None = None) -> bool:
+    """Use a shared minute bucket so a worker restart cannot reset the limit."""
+    if principal is None:
+        # Peer addresses are supplied by the ASGI server. Do not take arbitrary identity headers.
+        scope = "ip:" + digest(request.client.host if request.client else "unknown")
+        limit = IP_REQUESTS_PER_MINUTE
+    else:
+        scope = f"principal:{principal.id}"
+        limit = PRINCIPAL_REQUESTS_PER_MINUTE
+    async with store.connection() as db:
+        row = await (
+            await db.execute(
+                """
+                INSERT INTO challenge_access_limit (scope, window_start, requests)
+                VALUES (%s, date_trunc('minute', statement_timestamp()), 1)
+                ON CONFLICT (scope) DO UPDATE SET
+                    window_start = excluded.window_start,
+                    requests = CASE
+                        WHEN challenge_access_limit.window_start = excluded.window_start
+                        THEN challenge_access_limit.requests + 1 ELSE 1 END
+                WHERE challenge_access_limit.window_start < excluded.window_start
+                   OR challenge_access_limit.requests < %s
+                RETURNING requests
+                """,
+                (scope, limit),
+            )
+        ).fetchone()
+    return row is not None

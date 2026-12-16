@@ -16,7 +16,14 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from .approval_policy import DedicatedOffer
 from .approvals import Conflict, Missing
-from .auth import READ_METHODS, conversation_access, csrf_valid, install_oidc, require_actor
+from .auth import (
+    READ_METHODS,
+    conversation_access,
+    csrf_valid,
+    install_oidc,
+    may_make_request,
+    require_actor,
+)
 from .creator_workspace import ActivityItem, InvalidSettings, SettingsUpdate, SettingsView
 from .negotiation import ScopedOffer
 from .outcomes import Comparison, OutcomeSummary
@@ -199,11 +206,23 @@ def protect_routes(app, store, error):
     @app.middleware("http")
     async def authenticate(request: Request, call_next):
         path = request.url.path.rstrip("/")
-        if path in {"/health", "/ready", "/auth/login", "/auth/callback"}:
+        if path in {"/health", "/ready"}:
+            return await call_next(request)
+
+        def limited():
+            response = error(429, "rate_limited", "Too many requests. Please try again in a minute.")
+            response.headers["Retry-After"] = "60"
+            return response
+
+        if not await may_make_request(store, request):
+            return limited()
+        if path in {"/auth/login", "/auth/callback"}:
             return await call_next(request)
         principal = await require_actor(store, request)
         if principal is None:
             return error(401, "unauthenticated", "Sign in to access Dealroom.")
+        if not await may_make_request(store, request, principal):
+            return limited()
         read = request.method in READ_METHODS
         if not read and not csrf_valid(request, principal):
             return error(403, "forbidden", "The request could not be authorized.")

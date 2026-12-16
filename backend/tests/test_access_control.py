@@ -86,3 +86,17 @@ def test_resource_isolation():
                 ).status_code
                 == 403
             )
+
+
+def test_rate_limit_returns_retry_after(monkeypatch):
+    from app.challenge import auth
+
+    monkeypatch.setattr(auth, "IP_REQUESTS_PER_MINUTE", 1)
+    with (
+        isolated_store("auth_rate_") as (store, _),
+        TestClient(create_app(store, require_auth=True)) as client,
+    ):
+        assert client.get("/creators").status_code == 401
+        limited = client.get("/creators")
+        assert limited.status_code == 429
+        assert 1 <= int(limited.headers["Retry-After"]) <= 60
