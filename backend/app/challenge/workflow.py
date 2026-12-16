@@ -1155,7 +1155,7 @@ async def process_one(store, graph, runtime=None):
             "terminal": terminal,
             "message": str(error)[:300],
         }
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - quarantine unexpected turn failures.
         # Code errors (TypeError, AttributeError…) do not fix themselves on retry.
         log_unexpected_turn_error(action, error, production=production)
         await give_up(store, action, terminal=True)

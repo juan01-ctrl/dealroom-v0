@@ -63,6 +63,7 @@ OPTIONAL_KEYS = (
     "budget_terms",
     "concession_anchor",
     "final_countered",
+    "firm_counter_key",
     "pushed_back",
     "payment_countered",
     "noted_questions",
@@ -232,6 +233,7 @@ class DealSheet(BaseModel):
     concession_anchor: str | None = None
     # A final offer at or above the floor was countered once for this package.
     final_countered: bool | None = None
+    firm_counter_key: str | None = None
     # The brand's push on our price ("can you do better?") already earned its one step.
     pushed_back: bool | None = None
     # The quote stated the creator's payment term instead of the longer one the brand asked for.

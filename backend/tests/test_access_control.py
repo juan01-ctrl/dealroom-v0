@@ -5,10 +5,12 @@ from app.challenge.api import create_app
 
 
 def test_production_fails_closed_without_identity():
-    with isolated_store("access_") as (store, _):
-        with TestClient(create_app(store, require_auth=True)) as client:
-            result = client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"})
-            assert result.status_code == 401
+    with (
+        isolated_store("access_") as (store, _),
+        TestClient(create_app(store, require_auth=True)) as client,
+    ):
+        result = client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"})
+        assert result.status_code == 401
 
 
 def test_resource_isolation():

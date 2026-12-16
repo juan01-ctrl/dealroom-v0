@@ -8,7 +8,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .approval_policy import guidance_amount, guidance_note
+from .approval_policy import fingerprint, guidance_amount, guidance_note
 from .conditions import close_blocker, same_offer, update_conditions
 from .conflicts import DATED, Conflicts, budget_text, find_conflicts, stated_counts
 from .contract import contract_target
@@ -341,6 +341,7 @@ def brand_sheet(sheet: dict | None) -> dict | None:
     view.pop("counter_budget_blocked", None)
     # Negotiation flags: whether a final offer was already countered or held.
     view.pop("final_countered", None)
+    view.pop("firm_counter_key", None)
     view.pop("pushed_back", None)
     view.pop("payment_countered", None)
     view.pop("pending_question", None)
@@ -2140,6 +2141,17 @@ def missing_terms(
     return missing
 
 
+def firm_counter_key(terms: Terms, policy: dict, amount: str) -> str:
+    return fingerprint(
+        {
+            "amount": amount,
+            "currency": "USD",
+            "terms": terms.model_dump(mode="json", exclude={"brand_amount"}),
+            "policy": {key: policy.get(key) for key in ("rates", "rules_version", "policy_version")},
+        }
+    )
+
+
 def price(
     source,
     sheet: DealSheet,
@@ -2193,18 +2205,18 @@ def price(
     if carried and (not scope_request or scope_request.get("usage_choice")):
         deepest = Decimal(compute_quote(offered, policy, DEEPEST)["total"])
         priced_total = min(priced_total, max(list_total - carried, deepest))
-    # The brand's best figure for this same package stays on the table: a later, lower
-    # number never earns a concession the earlier one did not, and is never accepted below it.
     highest = Decimal(previous.highest_brand_amount or "0") if same_package else Decimal(0)
     sheet.highest_brand_amount = money(max(highest, latest)) if max(highest, latest) else None
     if not same_package:
         sheet.concession_anchor = None
         sheet.final_countered = None
+        sheet.firm_counter_key = None
         sheet.pushed_back = None
     else:
-        # A final offer countered or held stays so while the package does, across turns.
         sheet.final_countered = sheet.final_countered or previous.final_countered
+        sheet.firm_counter_key = previous.firm_counter_key if same_work else None
         sheet.pushed_back = sheet.pushed_back or previous.pushed_back
+    counter_key = firm_counter_key(offered, policy, terms.brand_amount) if terms.brand_amount else None
     budget = max(latest, highest) if latest else Decimal(0)
     # A figure is a budget for the package it was named for. Measured against that package
     # (not the last quote), it stays stale after the scope grows and then shrinks part-way:
@@ -2250,8 +2262,7 @@ def price(
             amount = ask
         else:
             firm = firm_offer(source, act)
-            # A final offer is countered once per package; the same figure again is taken.
-            repeated = bool(offered_before) and offer <= offered_before
+            repeated = counter_key is not None and counter_key == previous.firm_counter_key
             amount = next_ask(
                 list_total,
                 floor_total(offered, policy),
@@ -2260,10 +2271,11 @@ def price(
                 anchor=Decimal(anchor) if anchor else None,
                 firm=firm,
                 deepest=Decimal(compute_quote(offered, policy, DEEPEST)["total"]),
-                countered=repeated or bool(previous.final_countered),
+                countered=repeated,
             )
             if firm and amount > offer:
                 sheet.final_countered = True
+                sheet.firm_counter_key = counter_key
         sheet.concession_anchor = money(offer) if amount < ask else anchor
     elif (
         published
@@ -2297,11 +2309,12 @@ def price(
         # never does.
         offer = Decimal(terms.brand_amount)
         if offer >= floor_total(offered, policy) * LOWBALL_SHARE:
-            if previous.final_countered and offer <= Decimal(previous.highest_brand_amount or "0"):
+            if same_package and counter_key is not None and counter_key == previous.firm_counter_key:
                 amount = terms.brand_amount
                 reasons.append("below_floor")
             else:
                 sheet.final_countered = True
+                sheet.firm_counter_key = counter_key
                 held_offer = terms.brand_amount
     return Pricing(
         stage,

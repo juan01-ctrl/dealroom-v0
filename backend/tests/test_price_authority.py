@@ -22,3 +22,17 @@ def test_push_requires_price_target(conversation, fixed_workflow_clock, reading)
         "Quick note: the leggings launch with a discount code for lower back support.", reading=reading
     )
     assert chat.snapshot["deal"]["quote"]["total"] == "1650.00"
+
+
+def test_counter_identity(conversation, fixed_workflow_clock):
+    chat = conversation(creator="lucia", brand="Pulso")
+    chat.say(BRIEF)
+    chat.say("We can do $1450. That is our final offer.")
+    first = chat.snapshot["deal"]["quote"]["total"]
+    assert first == "1550.00"
+    chat.say("We can do $1400. That is our final offer.")
+    second = chat.snapshot["deal"]["quote"]["total"]
+    assert second == "1475.00"
+    chat.say("We can do $1400. That is our final offer.")
+    assert chat.snapshot["deal"]["quote"]["total"] == "1400.00"
+    assert not chat.agreement
