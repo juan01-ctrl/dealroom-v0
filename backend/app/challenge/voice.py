@@ -971,6 +971,121 @@ class Voice:
             f"Gracias por la espera. {self.name} decidió no avanzar con esta propuesta, pero nos encantaría saber de ustedes para próximas campañas.",
         )
 
+    def creator_rejected_proposal(self, deliverables, amount=None) -> str:
+        """The creator turned down one proposal. Say which, without a reason she did not give,
+        and leave the door open to different terms. ``amount`` only when the brand named it."""
+        package = self.package(deliverables)
+        if amount is not None:
+            price = self.usd(amount)
+            return self.pick(
+                f"{self.name} has passed on {package} at {price}. If you can revisit the budget "
+                "or the scope, I'm happy to take another look.",
+                f"{self.name} prefirió no avanzar con {package} por {price}. Si pueden revisar el "
+                "presupuesto o el alcance, lo vemos de nuevo con gusto.",
+            )
+        return self.pick(
+            f"{self.name} has decided not to go ahead with this proposal for {package}. If you can "
+            "revisit the budget or the scope, I'm happy to take another look.",
+            f"{self.name} decidió no avanzar con esta propuesta de {package}. Si pueden revisar el "
+            "presupuesto o el alcance, lo vemos de nuevo con gusto.",
+        )
+
+    def rejected_proposal_stands(self, deliverables, amount=None) -> str:
+        """The brand came back to the proposal the creator already turned down."""
+        package = self.package(deliverables)
+        what = self.pick(
+            f"{package} at {self.usd(amount)}" if amount is not None else f"this proposal for {package}",
+            f"{package} por {self.usd(amount)}"
+            if amount is not None
+            else f"esta propuesta de {package}",
+        )
+        return self.pick(
+            f"{self.name} already passed on {what}, so there is no offer to confirm right now. "
+            "A different budget or scope is something I can take another look at.",
+            f"{self.name} ya prefirió no avanzar con {what}, así que por ahora no hay una oferta "
+            "para confirmar. Con otro presupuesto o alcance lo vuelvo a ver.",
+        )
+
+    def attendance_details(self, missing, *, again=False, package=None) -> str:
+        """An in-person request: ask only for the event details still missing.
+
+        Attendance is not one of the creator's priced formats, so it is an inquiry the creator
+        answers herself; nothing about availability or a fee is said for her."""
+        date_missing, place_missing = "date" in missing, "place" in missing
+        need = self.pick(
+            "the event date and the city or venue"
+            if date_missing and place_missing
+            else ("the event date" if date_missing else "the city or venue"),
+            "la fecha del evento y la ciudad o el lugar"
+            if date_missing and place_missing
+            else ("la fecha del evento" if date_missing else "la ciudad o el lugar"),
+        )
+        if again:
+            lead = self.pick(
+                f"To pass this to {self.name}, I still need {need}.",
+                f"Para pasárselo a {self.name}, todavía me falta {need}.",
+            )
+        elif date_missing and place_missing:
+            lead = self.pick(
+                f"{self.name} decides in-person appearances directly, so I can't "
+                "confirm availability or a fee here. What's the event date, and the city or venue? "
+                f"With those I'll pass the request to {self.name}.",
+                f"Las presencias en eventos las decide {self.name} directamente, así que no puedo "
+                "confirmar disponibilidad ni honorarios. ¿Cuál es la fecha del evento y la ciudad o "
+                f"el lugar? Con eso le paso el pedido a {self.name}.",
+            )
+        else:
+            lead = self.pick(
+                f"Thanks. Could you share {need}? Then I'll pass the request to {self.name}.",
+                f"Gracias. ¿Me pasan {need}? Así se lo paso a {self.name}.",
+            )
+        return lead + (self.content_separately(package) if package else "")
+
+    def attendance_unknown(self, missing) -> str:
+        """The brand asks the agent where or when its own event is: nothing is known yet."""
+        need = self.pick(
+            "the date and the city or venue"
+            if len(missing) == 2
+            else ("the date" if "date" in missing else "the city or venue"),
+            "la fecha y la ciudad o el lugar"
+            if len(missing) == 2
+            else ("la fecha" if "date" in missing else "la ciudad o el lugar"),
+        )
+        return self.pick(
+            f"I don't know that yet: it's your event, and nothing is set with {self.name}. "
+            f"Could you tell me {need}? Then I'll pass the request to {self.name}.",
+            f"Todavía no lo sé: el evento es de ustedes y no hay nada definido con {self.name}. "
+            f"¿Me cuentan {need}? Así le paso el pedido a {self.name}.",
+        )
+
+    def attendance_passed(self, when, where, *, corrected=False, package=None) -> str:
+        """The in-person request, with its date and place, is now with the creator."""
+        what = self.pick(
+            f"the event in {where} {self.when(when)}", f"el evento en {where} {self.when(when)}"
+        )
+        lead = self.pick(
+            f"I've passed the updated details ({what}) to {self.name}."
+            if corrected
+            else f"I've passed your in-person request ({what}) to {self.name}.",
+            f"Le pasé a {self.name} los datos actualizados ({what})."
+            if corrected
+            else f"Le pasé a {self.name} su pedido de presencia ({what}).",
+        )
+        return (
+            lead
+            + self.pick(
+                f" Availability and any fee are {self.name}'s call, so I can't confirm either.",
+                f" La disponibilidad y los honorarios los define {self.name}, así que no puedo confirmar ninguno de los dos.",
+            )
+            + (self.content_separately(package) if package else "")
+        )
+
+    def content_separately(self, package) -> str:
+        return self.pick(
+            f" Meanwhile, I can quote {package} on its own whenever you'd like.",
+            f" Mientras tanto, puedo cotizar {package} por separado cuando quieran.",
+        )
+
     def confirm_unpriced_requirements(self, requests: list[tuple[str, str]], *, formats=None) -> str:
         """The one question about requests the creator does not offer. ``requests`` are (kind,
         the brand's words). The brand's words are never put in the sentence: they are written in
@@ -982,8 +1097,8 @@ class Voice:
         if "in_person" in kinds:
             # The creator's formats are content; an appearance has no rate to quote.
             lead = self.pick(
-                f"{self.name} doesn't do in-person appearances, so there is no rate for that. ",
-                f"{self.name} no hace presencias en eventos, así que no hay tarifa para eso. ",
+                f"In-person appearances aren't among {self.name}'s formats, so I can't quote one. ",
+                f"Las presencias en eventos no están entre los formatos de {self.name}, así que no puedo cotizarlas. ",
             )
         if not names:
             items = self.pick("it", "eso")
@@ -1128,7 +1243,36 @@ class Voice:
             f"Entendido, gracias por avisar. Si algo cambia de su lado, la oferta de {self.name} sigue abierta por acá.",
         )
 
-    def price_feedback(self, kind: str, amount: str, *, amendment: bool) -> str:
+    def price_feedback(
+        self, kind: str, amount: str, *, amendment: bool, budget=None, reviewable=False
+    ) -> str:
+        # An older figure at or above the current total says nothing about this gap.
+        if (
+            kind != "unaffordable"
+            and budget is not None
+            and not amendment
+            and Decimal(budget) < Decimal(amount)
+        ):
+            # The brand already gave its number: never ask for it again. Say where it stands
+            # and the one way forward the rules allow.
+            gap = self.pick(
+                f"{self.usd(budget)} is below the {self.usd(amount)} rate for this scope.",
+                f"{self.usd(budget)} queda por debajo de la tarifa de {self.usd(amount)} para este alcance.",
+            )
+            step = (
+                self.pick(
+                    " If that's as far as you can go, tell me it's your final number and I'll "
+                    "see what's possible.",
+                    " Si es lo máximo que pueden, confírmenme que es su número final y veo qué es "
+                    "posible.",
+                )
+                if reviewable
+                else self.pick(
+                    " A smaller scope is the way to get closer to it.",
+                    " Un alcance más chico es la forma de acercarnos.",
+                )
+            )
+            return gap + step
         if kind == "unaffordable":
             if amendment:
                 return self.pick(
@@ -1145,6 +1289,24 @@ class Voice:
         return self.pick(
             f"I hear you. The quote for this package is {total}. What total would work for you?",
             f"Entiendo. La cotización para este alcance es de {total}. ¿Qué total les serviría?",
+        )
+
+    def price_feedback_again(self, amount, budget, reviewable) -> str:
+        """A second identical push: name the concrete choices instead of repeating them."""
+        if reviewable:
+            return self.pick(
+                f"The {self.usd(amount)} rate holds on my side. Two ways forward: confirm "
+                f"{self.usd(budget)} is your final number and I'll see what's possible, or change the scope "
+                "(fewer deliverables, for example) and I'll reprice it.",
+                f"De mi lado la tarifa de {self.usd(amount)} se mantiene. Dos caminos: me confirman "
+                f"que {self.usd(budget)} es su número final y veo qué es posible, o ajustan el alcance "
+                "(menos entregables, por ejemplo) y lo recotizo.",
+            )
+        return self.pick(
+            f"The {self.usd(amount)} rate holds on my side. Tell me what you'd change in the scope "
+            "and I'll reprice it.",
+            f"De mi lado la tarifa de {self.usd(amount)} se mantiene. Díganme qué cambiarían del "
+            "alcance y lo recotizo.",
         )
 
     def creator_approved(self) -> str:
@@ -1268,6 +1430,25 @@ class Voice:
         return self.pick(
             f"I’ll keep the offer open pending {' and '.join(kinds)} approval. Let me know once it’s cleared.",
             f"La oferta queda abierta hasta recibir la aprobación de {' y '.join(labels[k] for k in kinds)}. Avísenme cuando la tengan.",
+        )
+
+    def clearance_status(self, kinds):
+        """The brand asks for news while its own sign-off is outstanding."""
+        labels = {
+            "legal": ("legal", "su área legal"),
+            "finance": ("finance", "su área de finanzas"),
+            "client": ("client", "su cliente"),
+            "management": ("management", "su gerencia"),
+            "compliance": ("compliance", "su área de cumplimiento"),
+            "external": ("internal", "su equipo"),
+        }
+        en = " and ".join(labels.get(kind, (kind, kind))[0] for kind in kinds)
+        es = " y ".join(labels.get(kind, (kind, kind))[1] for kind in kinds)
+        return self.pick(
+            f"Nothing changes on our side: the offer stays open until your {en} sign-off. "
+            "Once it's cleared, tell me here and we can close it.",
+            f"De nuestro lado no cambia nada: la oferta sigue abierta hasta que la apruebe {es}. "
+            "Cuando la tengan, avísenme por acá y la cerramos.",
         )
 
     def accept_prompt(self, terms, total) -> str:

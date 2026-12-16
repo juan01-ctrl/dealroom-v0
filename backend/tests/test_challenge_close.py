@@ -529,3 +529,38 @@ def test_the_brand_view_of_a_deal_carries_no_negotiation_internals(approval_chat
     assert deal["quote"]["total"] == "1200.00"
     assert not internals & deal.keys()
     assert not internals & brand_sheet({key: 1 for key in internals} | {"status": "quoted"}).keys()
+
+
+def test_a_button_click_while_chat_assent_is_queued_yields_one_agreement(approval_chat):
+    client, _, worker, _ = approval_chat
+    chat = open_offer(client, worker)
+    offer = snapshot(client, chat)["deal"]
+    key = str(uuid4())
+    body = {"message": "Deal"}
+    sent = client.post(f"/conversations/{chat}/messages", json=body, headers=headers(key))
+    assert sent.status_code == 202
+    # Duplicate delivery of the same message is the same action.
+    assert (
+        client.post(f"/conversations/{chat}/messages", json=body, headers=headers(key)).json()
+        == sent.json()
+    )
+    # The queued message is now the newest turn, so the button cannot close an older revision.
+    assert confirm(client, chat, offer["offer_id"]).status_code == 409
+    run(worker, INTERPRET)
+    state = snapshot(client, chat)
+    assert state["agreement"]["amount"] == "1200.00"
+    assert [m["text"] for m in state["messages"]].count("Deal") == 1
+    assert confirm(client, chat, offer["offer_id"]).status_code == 409
+
+
+def test_chat_assent_after_a_button_close_is_refused_and_keeps_one_agreement(approval_chat):
+    client, _, worker, _ = approval_chat
+    chat = open_offer(client, worker)
+    offer = snapshot(client, chat)["deal"]
+    assert confirm(client, chat, offer["offer_id"]).status_code == 202
+    closed = snapshot(client, chat)
+    sent = client.post(f"/conversations/{chat}/messages", json={"message": "Deal"}, headers=headers())
+    assert sent.status_code == 409
+    after = snapshot(client, chat)
+    assert after["agreement"] == closed["agreement"]
+    assert after["messages"] == closed["messages"]

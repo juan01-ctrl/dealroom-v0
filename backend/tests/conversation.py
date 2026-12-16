@@ -29,11 +29,12 @@ class Conversation:
 
     # The brand's side.
 
-    def say(self, text, *, reading=None):
+    def say(self, text, *, reading=None, interpretation=None):
         """Send one brand message, run its turn and return the agent's reply.
 
         ``reading`` is what the model would return for this message; without it the turn runs
-        on the grammar alone.
+        on the grammar alone. ``interpretation`` adds to the model's first read (its intent label,
+        say), which otherwise gives only the language.
         """
         if self.id is None:
             response = self.client.post(
@@ -48,7 +49,7 @@ class Conversation:
         assert response.status_code == 202, response.text
         self.id = self.id or response.json()["conversation_id"]
         sent = len(self.agent_messages)
-        self.work(reading)
+        self.work(reading, interpretation)
         answers = self.agent_messages[sent:]
         return answers[-1]["text"] if answers else None
 
@@ -170,11 +171,11 @@ class Conversation:
 
     # The worker.
 
-    def work(self, reading=None):
+    def work(self, reading=None, interpretation=None):
         """Run every queued turn the way the worker does, with the model scripted."""
 
         async def interpret(state):
-            return {"language": fallback_language(state)}
+            return {"language": fallback_language(state)} | (interpretation or {})
 
         reader = None
         if reading is not None:

@@ -200,6 +200,52 @@ def guidance_amount_in_sentence(instruction: str) -> str | None:
     return guidance_amount(match.group(0)) if match else None
 
 
+# A figure in guidance that is a price, not a count of days ("30 days", "net 30").
+_GUIDANCE_PRICE = re.compile(
+    r"(?<![\w.,])(?:usd\s*|us\$\s*|\$\s*)?(?P<amount>[0-9]{1,3}(?:[,.][0-9]{3})+|[0-9]{3,7})(?:\s*usd)?"
+    r"(?!\s*(?:days?|d[ií]as|%))(?![\w.,]*[0-9])",
+    re.IGNORECASE,
+)
+
+
+def guidance_prices(instruction: str) -> list[str]:
+    """The distinct USD figures in the creator's note, in order, as stored amounts."""
+    found = []
+    for match in _GUIDANCE_PRICE.finditer(instruction):
+        if re.search(r"\b(?:net|neto|a)\s*$", instruction[: match.start()], re.IGNORECASE):
+            continue
+        amount = f"{Decimal(re.sub(r'[,.]', '', match['amount'])):.2f}"
+        if amount not in found:
+            found.append(amount)
+    return found
+
+
+def guidance_question(instruction: str, package: str) -> str:
+    """One question back to the creator when their note does not name one price to send.
+
+    It names what the note said, privately, so the creator can answer with one exact price.
+    Nothing is offered to the brand meanwhile.
+    """
+
+    def usd(amount):
+        return f"USD {Decimal(amount):,.0f}"
+
+    prices = guidance_prices(instruction)
+    if len(prices) > 1:
+        listed = ", ".join(usd(price) for price in prices[:-1]) + f" and {usd(prices[-1])}"
+        return (
+            f"Your note mentions {listed}. Which one price should I offer for {package}? "
+            "If a price depends on a change in scope, send that change and its price together."
+        )
+    if len(prices) == 1:
+        return (
+            f"Should I offer {usd(prices[0])} for {package} exactly as it stands? I can't add "
+            "the other change in your note on my own: reply with the price alone to send it, or "
+            "approve or reject this offer."
+        )
+    return "Give an exact USD amount and, if needed, one additional deliverable."
+
+
 def apply_guidance(candidate: DedicatedOffer, instruction: str) -> DedicatedOffer | None:
     amount = guidance_amount(instruction)
     return candidate.model_copy(update={"amount": amount}) if amount else None

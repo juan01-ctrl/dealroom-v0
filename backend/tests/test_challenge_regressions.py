@@ -5,7 +5,7 @@ from uuid import uuid4
 
 import pytest
 from test_challenge_approval import run
-from test_challenge_close import INTERPRET, headers, open_offer, snapshot
+from test_challenge_close import INTERPRET, confirm, headers, open_offer, snapshot
 from test_challenge_pricing import PROFILES
 from test_challenge_qualification import NOW, decide
 
@@ -390,6 +390,71 @@ def test_chat_acceptance_of_an_approved_exception_closes_on_the_creator_approval
     assert state["agreement"]["amount"] == "1200.00"
     assert not state["waiting_for_creator"]
     assert client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json() == []
+
+
+def approved_supplement_chat(client, worker):
+    from test_challenge_approval import decide as creator_decides
+
+    day = (datetime.now(UTC).date() + timedelta(days=60)).isoformat()
+    chat = open_offer(
+        client,
+        worker,
+        source=(
+            f"We sell dietary supplements. One Instagram Reel in Spanish on {day}, organic only, "
+            "no exclusivity, net 30. Our budget is USD 1200."
+        ),
+    )
+    queue = client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json()
+    assert creator_decides(client, queue[0], actor="lucia", owner="lucia").status_code == 202
+    run(worker, INTERPRET)
+    approved = snapshot(client, chat)
+    assert approved["confirmable"]
+    return chat, approved["deal"]
+
+
+@pytest.mark.parametrize("assent", ["Deal", "Deal.", "Acepto", "Sounds good"])
+def test_bare_assent_closes_an_approved_exception_like_the_button(approval_chat, assent):
+    client, _, worker, _ = approval_chat
+    by_button, published = approved_supplement_chat(client, worker)
+    assert confirm(client, by_button, published["offer_id"]).status_code in {200, 201, 202}
+    button = snapshot(client, by_button)["agreement"]
+
+    chat, _ = approved_supplement_chat(client, worker)
+    response = client.post(
+        f"/conversations/{chat}/messages", json={"message": assent}, headers=headers()
+    )
+    assert response.status_code == 202
+    run(worker, INTERPRET)
+    state = snapshot(client, chat)
+    agreement = state["agreement"]
+    assert agreement is not None, state["messages"][-1]["text"]
+    assert agreement["amount"] == button["amount"] == "1200.00"
+    assert agreement["terms"] == button["terms"]
+    assert not state["waiting_for_creator"]
+    assert client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json() == []
+    last = state["messages"][-1]["text"]
+    assert "more time" not in last and "más tiempo" not in last
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["Deal if legal signs off.", "Deal, but add 30 days of paid usage.", "Deal at USD 1,000."],
+)
+def test_a_hedged_or_changed_yes_after_an_approval_never_closes(approval_chat, message):
+    client, _, worker, _ = approval_chat
+    chat, _ = approved_supplement_chat(client, worker)
+    response = client.post(
+        f"/conversations/{chat}/messages", json={"message": message}, headers=headers()
+    )
+    assert response.status_code == 202
+    run(worker, INTERPRET)
+    state = snapshot(client, chat)
+    assert state["agreement"] is None
+    last = state["messages"][-1]["text"]
+    assert last.strip() and "more time" not in last
+    # Whatever changed, the approved USD 1,200 offer is not silently replaced by a lower one.
+    quote = (state["deal"] or {}).get("quote") or {}
+    assert not quote or quote.get("total") != "1000.00"
 
 
 def test_higher_number_closes_only_after_reconfirmation(approval_chat):

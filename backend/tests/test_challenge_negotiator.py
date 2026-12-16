@@ -207,3 +207,42 @@ def test_a_lead_that_names_the_right_direction_is_sent():
         situation={"brand_amount": "1800.00", "brand_best_before": "1500.00"},
     )
     assert asyncio.run(draft_reply(drafter, req, 10)).source == "model"
+
+
+@pytest.mark.parametrize(
+    "promise",
+    ["I'll email you the contract shortly. ", "Lucía is booked for your launch event. "],
+)
+def test_a_draft_that_promises_an_email_or_a_booking_falls_back(promise):
+    outcome = send(Written(promise + FACTS, True))
+    assert (outcome.reply, outcome.source, outcome.rejected) == (FACTS, "template", "new_business")
+
+
+CONDITION_FACTS = (
+    "Lucía's quote is USD 1,200 for an Instagram Reel on February 28, 2027, organic only, no "
+    "exclusivity, net 30. I’ll keep the offer open pending legal approval. Let me know once it’s cleared."
+)
+
+
+def test_a_draft_that_drops_the_brands_sign_off_falls_back():
+    dropped = (
+        "Lucía's quote is USD 1,200 for an Instagram Reel on February 28, 2027, organic only, no "
+        "exclusivity, net 30. Let me know if you have questions."
+    )
+    outcome = send(
+        Written(dropped, True),
+        request(CONDITION_FACTS, brand="If legal signs off we're good", situation={}),
+    )
+    assert (outcome.source, outcome.rejected) == ("template", "missing_condition")
+
+
+def test_a_concise_paraphrase_that_keeps_the_sign_off_is_sent():
+    kept = (
+        "USD 1,200 for an Instagram Reel on February 28, 2027, organic only, no exclusivity, net 30, "
+        "and it stays open until your legal team approves. Tell me once it's cleared."
+    )
+    outcome = send(
+        Written(kept, True),
+        request(CONDITION_FACTS, brand="If legal signs off we're good", situation={}),
+    )
+    assert (outcome.reply, outcome.source) == (kept, "model")

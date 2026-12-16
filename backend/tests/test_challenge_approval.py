@@ -277,3 +277,353 @@ def test_simultaneous_brand_update_and_creator_decision_cannot_publish_old_terms
 
     run(worker, {"language": "en", "missing": ["deliverables"]})
     assert all("9,000" not in item["text"] for item in messages(client, chat))
+
+
+@pytest.mark.parametrize(
+    ("instruction", "amount"),
+    [(None, "9000.00"), ("Offer USD 8500", "8500.00"), ("Offer USD 7000", "7000.00")],
+)
+@pytest.mark.parametrize(
+    "reading",
+    [
+        None,
+        {"language": "en", "intent": "business", "act": "accept", "accept_target": "current_offer"},
+        {"language": "en", "intent": "business", "act": "accept", "accept_target": "unclear"},
+    ],
+    ids=["grammar", "model_current", "model_unclear"],
+)
+def test_bare_deal_in_chat_closes_the_offer_the_creator_approved(
+    approval_chat, instruction, amount, reading
+):
+    from test_challenge_close import snapshot
+
+    client, source, worker, _ = approval_chat
+    chat = create_case(client, source)
+    run(worker)
+    approval = current_approval(client)
+    if instruction:
+        assert decide(client, approval, "instruct", instruction=instruction).status_code == 202
+        run(worker)
+        approval = current_approval(client)
+        assert approval["candidate"]["amount"] == amount
+    assert decide(client, approval).status_code == 202
+    run(worker)
+    published = snapshot(client, chat)
+    assert published["confirmable"], published["messages"][-1]["text"]
+    assert published["deal"]["quote"]["total"] == amount
+    sent = client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "Deal"},
+        headers={"Idempotency-Key": str(uuid4())},
+    )
+    assert sent.status_code == 202
+    run(worker, {"language": "en", "missing": []}, reading=reading)
+    state = snapshot(client, chat)
+    assert state["agreement"] is not None, state["messages"][-1]["text"]
+    assert state["agreement"]["amount"] == amount
+    assert state["agreement"]["terms"] == published["deal"]["quote"]["offer_terms"]
+    assert "more time" not in state["messages"][-1]["text"]
+
+
+@pytest.mark.parametrize("assent", ["Deal", "Deal.", "Acepto", "Sounds good"])
+def test_bare_assent_closes_a_final_offer_under_the_floor_the_creator_approved(approval_chat, assent):
+    # Live retest R1: after the creator approved USD 800 under her floor, "Deal" got a holding
+    # reply because the reply guard did not count her approval.
+    from datetime import UTC, datetime, timedelta
+
+    from test_challenge_close import INTERPRET, open_offer, snapshot
+    from test_challenge_close import headers as brand_headers
+
+    client, _, worker, _ = approval_chat
+    day = (datetime.now(UTC).date() + timedelta(days=60)).isoformat()
+    chat = open_offer(
+        client,
+        worker,
+        source=f"Fitness apparel brand. One Instagram Reel in Spanish on {day}, "
+        "organic only, no exclusivity, net 30. Our final budget is USD 800.",
+    )
+    client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "USD 800 is our final budget."},
+        headers=brand_headers(str(uuid4())),
+    )
+    run(worker, INTERPRET)
+    [pending] = client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json()
+    assert decide(client, pending, actor="lucia", owner="lucia").status_code == 202
+    run(worker)
+    published = snapshot(client, chat)
+    assert published["confirmable"], published["messages"][-1]["text"]
+    assert published["deal"]["quote"]["total"] == "800.00"
+    sent = client.post(
+        f"/conversations/{chat}/messages", json={"message": assent}, headers=brand_headers(str(uuid4()))
+    )
+    assert sent.status_code == 202
+    run(worker, INTERPRET)
+    state = snapshot(client, chat)
+    assert state["agreement"] is not None, state["messages"][-1]["text"]
+    assert state["agreement"]["amount"] == "800.00"
+    assert "more time" not in state["messages"][-1]["text"]
+
+
+def rejected_final_offer(client, worker, terms="organic only, no exclusivity, net 30. "):
+    """Lucía rejects a final USD 800 offer under her floor: the proposal, not the brand."""
+    from datetime import UTC, datetime, timedelta
+
+    from test_challenge_close import INTERPRET, open_offer
+    from test_challenge_close import headers as brand_headers
+
+    day = (datetime.now(UTC).date() + timedelta(days=60)).isoformat()
+    chat = open_offer(
+        client,
+        worker,
+        source=f"Fitness apparel brand. One Instagram Reel in Spanish on {day}, "
+        f"{terms}Our final budget is USD 800.",
+    )
+    client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "USD 800 is our final budget."},
+        headers=brand_headers(str(uuid4())),
+    )
+    run(worker, INTERPRET)
+    [pending] = client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json()
+    assert decide(client, pending, "reject", actor="lucia", owner="lucia").status_code == 202
+    run(worker)
+    return chat
+
+
+def brand_says(client, worker, chat, text):
+    from test_challenge_close import INTERPRET, snapshot
+    from test_challenge_close import headers as brand_headers
+
+    sent = client.post(
+        f"/conversations/{chat}/messages", json={"message": text}, headers=brand_headers(str(uuid4()))
+    )
+    assert sent.status_code == 202, sent.text
+    run(worker, INTERPRET)
+    return snapshot(client, chat)
+
+
+def test_rejecting_a_proposal_keeps_the_conversation_open_for_revised_terms(approval_chat):
+    from test_challenge_close import snapshot
+
+    client, _, worker, _ = approval_chat
+    chat = rejected_final_offer(client, worker)
+    rejected = snapshot(client, chat)
+    told = rejected["messages"][-1]["text"]
+    assert "800" in told
+    assert "future campaigns" not in told
+    assert not rejected["confirmable"]
+    assert rejected["agreement"] is None
+    revised = brand_says(client, worker, chat, "Understood. We can do USD 1,000 for the Reel.")
+    reply = revised["messages"][-1]["text"]
+    assert "more time" not in reply
+    assert revised["deal"]["status"] in {"quoted", "awaiting_review"}
+    assert revised["deal"]["status"] != "declined"
+
+
+@pytest.mark.parametrize("assent", ["Deal", "OK, deal at 800 then"])
+def test_a_rejected_proposal_cannot_be_accepted(approval_chat, assent):
+    client, _, worker, _ = approval_chat
+    chat = rejected_final_offer(client, worker)
+    state = brand_says(client, worker, chat, assent)
+    assert state["agreement"] is None
+    assert not state["confirmable"]
+    assert client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json() == []
+    quote = (state["deal"] or {}).get("quote") or {}
+    assert quote.get("total") != "800.00"
+    reply = state["messages"][-1]["text"]
+    assert "more time" not in reply and reply.strip()
+
+
+@pytest.mark.parametrize("assent", ["Deal", "OK deal at 800 then"])
+def test_a_rejected_proposal_with_default_terms_cannot_be_accepted(approval_chat, assent):
+    # The brand never named payment, usage or exclusivity: the proposal was quoted with the
+    # creator's defaults, and the same package at the same figure is still the rejected one.
+    client, _, worker, _ = approval_chat
+    chat = rejected_final_offer(client, worker, terms="")
+    state = brand_says(client, worker, chat, assent)
+    assert state["agreement"] is None
+    assert "passed on" in state["messages"][-1]["text"]
+    assert client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json() == []
+
+
+def test_a_rejected_guided_price_stays_private_and_is_not_referred_again(approval_chat):
+    client, source, worker, _ = approval_chat
+    chat = create_case(client, source)
+    run(worker)
+    approval = current_approval(client)
+    assert decide(client, approval, "instruct", instruction="Offer USD 8500").status_code == 202
+    run(worker)
+    assert decide(client, current_approval(client), "reject").status_code == 202
+    run(worker)
+    told = client.get(f"/conversations/{chat}").json()
+    assert "rejected_offer" not in told["deal"]
+    assert "8,500" not in told["messages"][-1]["text"]
+    assert "dedicated YouTube video" in told["messages"][-1]["text"]
+
+    def brand(text):
+        sent = client.post(
+            f"/conversations/{chat}/messages",
+            json={"message": text},
+            headers={"Idempotency-Key": str(uuid4())},
+        )
+        assert sent.status_code == 202, sent.text
+        run(worker, {"language": "en", "missing": []})
+        return client.get(f"/conversations/{chat}").json()
+
+    again = brand("Deal at USD 8,000 then?")
+    assert again["agreement"] is None and not again["confirmable"]
+    assert client.get("/creators/tomas/approvals", headers={"X-Dealroom-Actor": "tomas"}).json() == []
+    assert all("8,500" not in message["text"] for message in again["messages"])
+    raised = brand("We can stretch to USD 9,000 for the dedicated video.")
+    assert raised["agreement"] is None
+    assert raised["deal"]["status"] in {"awaiting_review", "quoted"}
+    assert all("8,500" not in message["text"] for message in raised["messages"])
+
+
+def test_a_rejection_in_spanish_keeps_the_door_open(approval_chat):
+    from datetime import UTC, datetime, timedelta
+
+    from test_challenge_close import headers as brand_headers
+    from test_challenge_close import open_offer, snapshot
+
+    client, _, worker, _ = approval_chat
+    day = (datetime.now(UTC).date() + timedelta(days=60)).isoformat()
+    chat = open_offer(
+        client,
+        worker,
+        source=f"Somos una marca de ropa deportiva. Un Reel de Instagram en español el {day}, "
+        "uso orgánico, sin exclusividad, pago neto 30. Nuestro presupuesto final es USD 800.",
+    )
+    client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "USD 800 es nuestro presupuesto final."},
+        headers=brand_headers(str(uuid4())),
+    )
+    run(worker, {"language": "es", "missing": []})
+    [pending] = client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json()
+    assert decide(client, pending, "reject", actor="lucia", owner="lucia").status_code == 202
+    run(worker)
+    state = snapshot(client, chat)
+    told = state["messages"][-1]["text"]
+    assert "prefirió no avanzar" in told and "800" in told
+    assert state["deal"]["status"] == "clarifying" and not state["confirmable"]
+
+
+def escalated_final_offer(client, worker):
+    """Lucía's queue holds a final USD 800 offer for one Reel."""
+    from datetime import UTC, datetime, timedelta
+
+    from test_challenge_close import INTERPRET, open_offer
+    from test_challenge_close import headers as brand_headers
+
+    day = (datetime.now(UTC).date() + timedelta(days=60)).isoformat()
+    chat = open_offer(
+        client,
+        worker,
+        source=f"Fitness apparel brand. One Instagram Reel in Spanish on {day}, "
+        "organic only, no exclusivity, net 30. Our final budget is USD 800.",
+    )
+    client.post(
+        f"/conversations/{chat}/messages",
+        json={"message": "USD 800 is our final budget."},
+        headers=brand_headers(str(uuid4())),
+    )
+    run(worker, INTERPRET)
+    return chat
+
+
+def lucia_queue(client):
+    return client.get("/creators/lucia/approvals", headers={"X-Dealroom-Actor": "lucia"}).json()
+
+
+@pytest.mark.parametrize(
+    ("instruction", "named"),
+    [
+        ("Offer USD 1500 or USD 1800", ["1,500", "1,800"]),
+        ("1500 organic, 1800 with usage", ["1,500", "1,800"]),
+        ("Ofrecé entre 1500 y 1800", ["1,500", "1,800"]),
+        ("Offer USD 1,500 with 30 days of paid usage", ["1,500"]),
+    ],
+)
+def test_ambiguous_guidance_asks_the_creator_one_focused_question(approval_chat, instruction, named):
+    from test_challenge_close import snapshot
+
+    client, _, worker, _ = approval_chat
+    chat = escalated_final_offer(client, worker)
+    [original] = lucia_queue(client)
+    before = snapshot(client, chat)["messages"]
+    assert (
+        decide(
+            client, original, "instruct", actor="lucia", owner="lucia", instruction=instruction
+        ).status_code
+        == 202
+    )
+    run(worker)
+    [asked] = lucia_queue(client)
+    assert asked["id"] != original["id"]
+    prompt = asked["guidance_prompt"]
+    assert all(amount in prompt for amount in named), prompt
+    assert "?" in prompt
+    # Nothing reached the brand: no guessed price, no publication.
+    state = snapshot(client, chat)
+    assert state["messages"] == before
+    assert not state["deal"]["quote"]
+    # The same instruction again asks again; it never stacks a second live request.
+    assert (
+        decide(
+            client, asked, "instruct", actor="lucia", owner="lucia", instruction=instruction
+        ).status_code
+        == 202
+    )
+    run(worker)
+    assert len(lucia_queue(client)) == 1
+
+
+def test_a_clarified_price_publishes_once_and_closes_on_assent(approval_chat):
+    from test_challenge_close import INTERPRET, snapshot
+    from test_challenge_close import headers as brand_headers
+
+    client, _, worker, _ = approval_chat
+    chat = escalated_final_offer(client, worker)
+    [original] = lucia_queue(client)
+    decide(
+        client,
+        original,
+        "instruct",
+        actor="lucia",
+        owner="lucia",
+        instruction="Offer USD 1500 or USD 1800",
+    )
+    run(worker)
+    [asked] = lucia_queue(client)
+    decide(client, asked, "instruct", actor="lucia", owner="lucia", instruction="Offer USD 1,000")
+    run(worker)
+    # One exact price inside her rules is her decision: it is published without another round.
+    assert lucia_queue(client) == []
+    published = snapshot(client, chat)
+    assert published["deal"]["quote"]["total"] == "1000.00"
+    assert all("1,500" not in m["text"] and "1,800" not in m["text"] for m in published["messages"])
+    client.post(
+        f"/conversations/{chat}/messages", json={"message": "Deal"}, headers=brand_headers(str(uuid4()))
+    )
+    run(worker, INTERPRET)
+    assert snapshot(client, chat)["agreement"]["amount"] == "1000.00"
+
+
+def test_rejecting_during_clarification_retires_the_proposal_only(approval_chat):
+    from test_challenge_close import snapshot
+
+    client, _, worker, _ = approval_chat
+    chat = escalated_final_offer(client, worker)
+    [original] = lucia_queue(client)
+    decide(client, original, "instruct", actor="lucia", owner="lucia", instruction="1500 or 1800?")
+    run(worker)
+    [asked] = lucia_queue(client)
+    assert decide(client, asked, "reject", actor="lucia", owner="lucia").status_code == 202
+    run(worker)
+    state = snapshot(client, chat)
+    assert lucia_queue(client) == []
+    assert state["deal"]["status"] == "clarifying" and not state["confirmable"]
+    told = state["messages"][-1]["text"]
+    assert "800" in told and "1,500" not in told and "1,800" not in told

@@ -86,6 +86,9 @@ class ReadRequirement(BaseModel):
     quote: str = Field(min_length=1, max_length=180)
     # The brand drops a requirement it asked for earlier ("we don't need the travel anymore").
     withdrawn: bool = False
+    # in_person only: when and where the event is, as the brand states them.
+    event_date: "ReadDate | None" = None
+    event_location: str | None = Field(default=None, max_length=120)
 
 
 class ReadDate(BaseModel):
@@ -94,6 +97,9 @@ class ReadDate(BaseModel):
     month: int = Field(ge=1, le=12)
     day: int = Field(ge=1, le=31)
     quote: str = Field(min_length=1, max_length=120)
+
+
+ReadRequirement.model_rebuild()
 
 
 class ReadCategory(BaseModel):
@@ -647,6 +653,78 @@ REQUIREMENT_PATTERNS: dict[RequirementKind, str] = {
         r"\b(?:evento de lanzamiento|evento|lanzamiento|fiesta|feria|local|tienda|inauguraci[oó]n))\b"
     ),
 }
+
+
+# What names the event itself, so its date and place are read from that sentence only.
+EVENT_CUE = (
+    r"\b(?:events?|launch|party|opening|store|booth|fair|conference|venue|appearance|attend\w*|host\w*"
+    r"|in[- ]person|it(?:['’]s| is| will be)|moved|eventos?|lanzamiento|fiesta|feria|local|tienda"
+    r"|inauguraci[oó]n|presencia\w*|asist\w+|es el|ser[aá] el|se mud[oó]|cambi[oó])\b"
+)
+_NOT_A_PLACE = {
+    "english", "spanish", "inglés", "ingles", "español", "espanol", "portuguese", "instagram",
+    "youtube", "tiktok", "twitch", "usd", "person", "persona", "the", "our", "nuestro", "nuestra",
+}  # fmt: skip
+_PLACE = re.compile(
+    r"\b(?i:in|at|en|to|a)\s+(?i:the\s+|el\s+|la\s+)?"
+    r"(?P<place>[A-ZÁÉÍÓÚÑ][\w'’.&-]*(?:\s+(?:de|del|la|las|los|of|[A-ZÁÉÍÓÚÑ][\w'’.&-]*))*)"
+)
+
+
+def event_place(text: str, exclude: tuple[str, ...] = ()) -> str | None:
+    """The city or venue an event sentence names ("in Córdoba", "at the Quality Espacio")."""
+    months = {
+        "january", "february", "march", "april", "may", "june", "july", "august", "september",
+        "october", "november", "december", "enero", "febrero", "marzo", "abril", "mayo", "junio",
+        "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+    }  # fmt: skip
+    places = []
+    for match in _PLACE.finditer(text):
+        words = match["place"].split()
+        while words and (words[-1].lower() in {"de", "del", "la", "las", "los", "of"}):
+            words.pop()
+        place = " ".join(words).rstrip(".")
+        first = place.split()[0].lower() if place else ""
+        named = {word.lower() for name in exclude for word in name.split()}
+        if place and first not in months and first not in _NOT_A_PLACE and first not in named:
+            places.append(place)
+    return ", ".join(dict.fromkeys(places)) or None
+
+
+def event_details(
+    source: str,
+    today: date,
+    *,
+    spanish: bool,
+    whole: bool,
+    model: "ModelReading | None" = None,
+    exclude: tuple[str, ...] = (),
+) -> tuple[str | None, str | None]:
+    """The event's date (ISO) and place, as the brand states them in this message.
+
+    The model's reading of an in-person request wins. Otherwise the sentences that name the
+    event are read; ``whole`` reads the entire message, for an answer to the question about
+    the event. A vague date ("next spring") is no date.
+    """
+    from .grammar.dates import date_evidence
+
+    when = where = None
+    for requirement in model.requirements if model else ():
+        if requirement.kind != "in_person" or requirement.withdrawn:
+            continue
+        stated = requirement.event_date
+        if stated and stated.year and date_exists(stated.year, stated.month, stated.day):
+            when = date(stated.year, stated.month, stated.day).isoformat()
+        where = requirement.event_location or where
+    text = current_message_text(source)
+    sentences = [part for part in re.split(r"(?<=[.!?;])\s+|\n+", text) if part.strip()]
+    scoped = " ".join(part for part in sentences if whole or first_match(EVENT_CUE, part))
+    if not scoped:
+        return when, where
+    if when is None:
+        found, _ = date_evidence(scoped, today, day_first=spanish)
+        when = found[0].isoformat() if found else None
+    return when, where or event_place(scoped, exclude)
 
 
 def clause_of(quote: str, message: str) -> str:

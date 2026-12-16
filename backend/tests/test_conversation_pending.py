@@ -132,7 +132,10 @@ def test_a_request_outside_the_menu_is_asked_about_once(conversation):
         assert BLOCKER not in reply
     texts = replies(chat)
     assert all(first != second for first, second in pairwise(texts))
-    assert sum("go ahead without" in text for text in texts) == 1
+    # An appearance is an inquiry for the creator: its details are asked for once, and the
+    # brand is never asked to drop it (that was the old blanket refusal).
+    assert sum("city or venue" in text for text in texts) == 1
+    assert not any("go ahead without" in text for text in texts)
     assert not guard_violations(chat)
 
 
@@ -175,24 +178,19 @@ def test_a_package_sent_without_answering_is_quoted_and_says_what_it_leaves_out(
     assert not guard_violations(chat)
 
 
-@pytest.mark.parametrize(
-    "insisting",
-    [
-        (
-            "We really want him at the launch. It's in Córdoba on March 15, 2027, two hours at "
-            "night, and the fee would be USD 2,000. Could you check with Tomás?"
-        ),
-        "No, we need him at the event. Please check with him.",
-        "We can pay USD 2,000 for it.",
-        "No.",
-    ],
-)
-def test_a_brand_that_insists_gets_its_request_passed_to_the_creator_once(conversation, insisting):
+def test_a_brand_that_insists_with_the_details_gets_one_request_to_the_creator(conversation):
     chat = asked_about_the_event(conversation)
-    reply = chat.say(insisting)
+    reply = chat.say(
+        "We really want him at the launch. It's in Córdoba on March 15, 2027, two hours at "
+        "night, and the fee would be USD 2,000. Could you check with Tomás?"
+    )
     assert BLOCKER not in reply and "go ahead without" not in reply
     assert "passed" in reply and "Tomás" in reply
-    assert chat.notes == [insisting[:300]]
+    # One creator-visible entry with the request, its date and its place. The fee offered for
+    # the event is not the brand's budget for content.
+    [note] = chat.notes
+    assert "2027-03-15" in note and "Córdoba" in note
+    assert not (chat.snapshot["deal"]["terms"] or {}).get("brand_amount")
     # Insisting again adds nothing for the creator and does not repeat the sentence.
     again = chat.say("Please, we really want him at the event.")
     assert again != reply
@@ -201,6 +199,21 @@ def test_a_brand_that_insists_gets_its_request_passed_to_the_creator_once(conver
     # The conversation is still open for what he does offer.
     quoted = chat.say(f"OK. Then 2 YouTube Shorts in Spanish on {day()}.")
     assert chat.snapshot["deal"]["status"] == "quoted", quoted
+    assert not guard_violations(chat)
+
+
+@pytest.mark.parametrize(
+    "insisting",
+    ["No, we need him at the event. Please check with him.", "We can pay USD 2,000 for it.", "No."],
+)
+def test_insisting_without_the_event_details_passes_nothing_yet(conversation, insisting):
+    """Old contract: any insistence went to the creator at once. New contract (attendance is an
+    inquiry): nothing reaches the creator until the event's date and place are known."""
+    chat = asked_about_the_event(conversation)
+    reply = chat.say(insisting)
+    assert "passed" not in reply
+    assert chat.notes == []
+    assert not chat.waiting_for_creator
     assert not guard_violations(chat)
 
 

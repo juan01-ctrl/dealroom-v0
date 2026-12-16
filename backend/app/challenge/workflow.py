@@ -15,6 +15,7 @@ from .approval_policy import (
     DedicatedOffer,
     apply_guidance,
     creator_fingerprint,
+    guidance_question,
 )
 from .coherence import READING_ISSUES, Verdict
 from .contract import act_keys, check_reading, contract_context, grammar_acts
@@ -819,6 +820,11 @@ class TurnGraph:
             current = DedicatedOffer.model_validate(raw)
             candidate = apply_guidance(current, decision["instruction"])
         round_number = state["round"] + 1
+        package = (
+            Voice(state["creator"]["profile"], "en").package(current.terms.deliverables)
+            if isinstance(current, ScopedOffer)
+            else "the dedicated YouTube video"
+        )
         return {
             "approval_id": str(uuid5(NAMESPACE_URL, f"{state['action_id']}:offer:{round_number}")),
             "previous_approval_id": state["approval_id"],
@@ -830,7 +836,7 @@ class TurnGraph:
                 if isinstance(candidate, ScopedOffer) and candidate.note
                 else None
                 if candidate is not None
-                else "Give an exact USD amount and, if needed, one additional deliverable."
+                else guidance_question(decision["instruction"], package)
             ),
             "round": round_number,
         }

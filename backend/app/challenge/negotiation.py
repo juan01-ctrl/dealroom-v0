@@ -36,7 +36,7 @@ from .grammar.categories import (
 )
 from .grammar.clauses import hypothetical_spans, inside, negated, reported
 from .grammar.common import current_message_text, first_match
-from .grammar.dates import publication_date_supported, vague_timing
+from .grammar.dates import date_evidence, publication_date_supported, vague_timing
 from .grammar.deliverables import LINE_PATTERNS, detect_deliverables
 from .grammar.intent import (
     ACCEPTANCE,
@@ -66,12 +66,14 @@ from .grammar.numbers import spoken_amounts
 from .languages import SUPPORTED_LANGUAGES, content_languages
 from .reader import (
     ASK_CREATOR,
+    EVENT_CUE,
     EXCLUSIVE,
     NOT_A_NOTE,
     REQUIREMENT_PATTERNS,
     TERM_TOKENS,
     ModelReading,
     amount_in,
+    event_details,
     merge_fields,
     merge_reading,
     pending_requirements,
@@ -347,6 +349,8 @@ def brand_sheet(sheet: dict | None) -> dict | None:
     view.pop("quoted", None)
     # The codes name the creator's rules ("below_floor"); the reply says it in words.
     view.pop("review_reasons", None)
+    # The rejected proposal may hold a price the creator chose and the brand never saw.
+    view.pop("rejected_offer", None)
     for key in ("quote", "scope_alternative"):
         if view.get(key):
             view[key] = brand_quote(view[key])
@@ -1781,12 +1785,19 @@ def is_filtered(source: str, previous: DealSheet, reading: TurnReading, intent) 
     A conversation that already has a quote is kept: a stray message mid-negotiation gets a
     question, not a filter. The model's spam reading alone never drops a message that claims
     the creator's approval or asks for their quote, rate or floor: an authority injection
-    still gets a guarded reply.
+    still gets a guarded reply. Nor does it drop a reply the agent is waiting for: after it
+    asked something ("¿Y dónde sería?" after a request for the event's place), a short
+    follow-up is part of the conversation, whatever a small model calls it.
     """
     if previous.quote:
         return False
+    # A short follow-up, not any message: a long pitch the model calls spam is still filtered.
+    awaiting = len(current_message_text(source).split()) <= 12 and bool(
+        previous.last_asked or previous.pending_question or previous.pending_requirements
+    )
     model_spam = (
         intent in {"spam", "nonsense"}
+        and not awaiting
         and not (reading.patch.keys() & {"deliverables", "publication_date", "category"})
         and not first_match(CREATOR_DEAL_CLAIM, source)
     )
@@ -2199,6 +2210,10 @@ INFORMATION_TOPICS = {
     "rights": (
         r"\b(?:which usage rights"
         r"|(?:does (?:this|the) (?:quote|offer|package) include|is) (?:the )?(?:paid usage|whitelisting)"
+        # "Does that include usage?", "¿Eso incluye la pauta?": what the standing offer covers.
+        r"|(?:does|would|will) (?:that|this|it|the (?:quote|offer|package|price)) (?:include|cover)"
+        r" (?:any |the )?(?:paid )?(?:usage|ads|ad rights|whitelisting)"
+        r"|(?:eso |esto |la oferta |el precio )?(?:incluye|cubre) (?:el |la )?(?:uso|pauta|derechos)"
         r"|(?:la )?pauta (?:est[aá]|viene) incluida|uso org[aá]nico\?|qui[eé]n puede pautar)\b"
     ),
     "ownership": r"\b(?:own the copyright|buy the content outright|who owns the content|copyright transfer)\b",
@@ -2452,6 +2467,12 @@ def information_reply(topic, voice, quote, source="", notes=None) -> str:
             if topic == "rights_account":
                 return account
             details = f"{details} {account}"
+        elif (extra := renewal_price(quote, voice.policy)) is not None:
+            # Organic only: the answer names what paid usage would add, the relevant cost.
+            details += voice.pick(
+                f" Paid usage is extra: 30 days would add {voice.usd(extra)}.",
+                f" La pauta es aparte: 30 días suman {voice.usd(extra)}.",
+            )
         return details
     if topic == "breakdown":
         fees = voice.rights(terms, quote)
@@ -2844,6 +2865,7 @@ def cover_questions(
             extras
             or topic
             or refused
+            or answered == "event_logistics"
             or asks_if_bot(question)
             or asks_price(sentence, price_quotes)
             # "Can she also come to our store?": the requirements step answers it.
@@ -3470,6 +3492,45 @@ def clarify_equal_prices(source, prior, outcome, policy):
     return preserved | {"preserve_offer": True, "fixed_reply": True}
 
 
+def public_amount(terms: dict, amount: str) -> str | None:
+    """``amount`` when it is the brand's own figure for ``terms``, else None: a price the
+    creator chose under review is not the brand's to see until it is offered."""
+    brand = (terms or {}).get("brand_amount")
+    return amount if brand is not None and Decimal(brand) == Decimal(amount) else None
+
+
+def retired_proposal_turn(source: str, prior: DealSheet, outcome: dict, policy: dict) -> dict | None:
+    """A turn that only takes up the proposal the creator rejected.
+
+    Until something else is offered, a yes or the same package at the same or a lower figure
+    cannot be accepted, quoted from an older price, or sent back to the creator: the brand is
+    told it was declined and that other terms are welcome. Anything else is negotiated as usual.
+    """
+    rejected = prior.rejected_offer
+    if not rejected or prior.quote:
+        return None
+    terms = outcome["sheet"].get("terms") or {}
+    # The proposal was quoted with the creator's defaults for what the brand left unsaid
+    # (payment, usage, exclusivity): compare the package as it would be offered.
+    offered, _ = terms_for_offer(Terms.model_validate(terms), policy)
+    if package(offered.model_dump(mode="json")) != package(rejected.get("terms")):
+        return None
+    amount = terms.get("brand_amount")
+    if amount is not None and Decimal(amount) > Decimal(rejected["amount"]):
+        return None
+    assent = outcome.get("accept") or is_short_assent(source) or first_match(CLOSING_WORDS, source)
+    if not (assent or outcome.get("candidate")):
+        return None
+    voice = Voice(policy, prior.reply_language or "en")
+    reply = voice.rejected_proposal_stands(
+        rejected["terms"]["deliverables"], public_amount(rejected["terms"], rejected["amount"])
+    )
+    return result(prior, prior.status, reply, tier=prior.tier or 0) | {
+        "preserve_offer": True,
+        "fixed_reply": True,
+    }
+
+
 def negotiate(*args, **kwargs):
     """Apply brand restrictions even on early returns and preserved offers."""
     prior = DealSheet.model_validate(kwargs.get("previous") or {})
@@ -3483,6 +3544,8 @@ def negotiate(*args, **kwargs):
     )
     outcome = negotiate_message(*args, **kwargs)
     outcome = clarify_equal_prices(source, prior, outcome, args[2])
+    if retired := retired_proposal_turn(source, prior, outcome, args[2]):
+        return retired
     sheet = outcome["sheet"]
     sheet.pop("pending_conditions", None)
     if sheet.get("status") in {"withdrawn", "declined"}:
@@ -3595,6 +3658,12 @@ def negotiate(*args, **kwargs):
                         f" Which package is under review, the current offer or the {amount} alternative?",
                         f" ¿Qué paquete están revisando, la oferta actual o la alternativa de {amount}?",
                     )
+            elif not revised and first_match(REVIEW_STATUS, source):
+                # "Any update?" while the brand's own sign-off is outstanding: they owe it.
+                outcome["reply"] = voice.clearance_status([item.kind for item in pending])
+            elif not revised:
+                # The offer did not move: the condition is the news, not the price again.
+                outcome["reply"] = note
             else:
                 reply = voice.without_price_invitation(outcome["reply"], sheet["quote"]["total"])
                 outcome["reply"] = f"{reply} {note}".strip()
@@ -3828,8 +3897,8 @@ def read_and_price(
         )
         outcome["reply"] = outcome["reply"] or voice.acknowledgment()
     if escalated:
-        # The whole message goes to the creator: it is the request, in the brand's words.
-        noted = [current_message_text(source).strip()[:300]]
+        # The request goes to the creator: its own entry, or the brand's words as they are.
+        noted = [(outcome.pop("creator_note", None) or current_message_text(source).strip())[:300]]
     # Audit plan 3.6: a claimed approval gets one plain sentence on where approvals come from,
     # shorter after the first time, and the brand is not asked for room in its budget.
     if (
@@ -4133,9 +4202,21 @@ def standing_offer_reply(turn: Turn):
             return preserve(voice.review_pending(again=prior.said("review_pending")))
         if prior.quote and not is_withdrawal(source):
             if feedback := budget_feedback(source):
-                return preserve(
-                    voice.price_feedback(feedback, prior.quote["total"], amendment=prior.baseline_frozen)
+                budget = prior.terms.brand_amount
+                reviewable = budget is not None and Decimal(budget) >= LOWBALL_SHARE * Decimal(
+                    prior.quote["total"]
                 )
+                said = voice.price_feedback(
+                    feedback,
+                    prior.quote["total"],
+                    amendment=prior.baseline_frozen,
+                    budget=budget,
+                    reviewable=reviewable,
+                )
+                if said == turn.last_reply and budget is not None:
+                    # The same push twice: the next step, not the same sentences again.
+                    said = voice.price_feedback_again(prior.quote["total"], budget, reviewable)
+                return preserve(said)
             if is_refusal(source):
                 return preserve(voice.refused())
             if ack and not grammar_target:
@@ -4346,6 +4427,149 @@ def ending_reply(turn: Turn):
     return None
 
 
+EVENT_FIELDS = {"date": "event_date", "place": "event_location"}
+# What a short "when?" can be about besides the event: the deal's own steps and content.
+DEAL_TOPIC = (
+    r"\b(?:quote|price|rate|offer|invoice|contract|payment|video|reel|short|stories|integration"
+    r"|post|publish\w*|live|cotizaci[oó]n|precio|tarifa|oferta|factura|contrato|pago|publica\w*"
+    r"|integraci[oó]n|historias)\b"
+)
+EVENT_LOGISTICS_QUESTION = (
+    r"\b(?:where|when|what date|which (?:city|venue|day)|d[oó]nde|cu[aá]ndo|qu[eé] (?:fecha|d[ií]a|ciudad|lugar))\b"
+    r"[^?]*\?"
+)
+
+
+def content_date(text: str, today, language: str):
+    """The one date in the sentences that do not name the event, if it is a publication date."""
+    sentences = [part for part in re.split(r"(?<=[.!?;])\s+|\n+", text) if part.strip()]
+    rest = " ".join(part for part in sentences if not first_match(EVENT_CUE, part))
+    found, _ = date_evidence(rest, today, day_first=language == "es") if rest else (None, False)
+    if found and publication_date_supported(found[0], today):
+        return found[0]
+    return None
+
+
+def attendance_note(item: PendingRequirement, *, corrected=False) -> str:
+    """The creator-visible entry for an in-person request: what, when and where."""
+    lead = "Updated in-person request" if corrected else "In-person request"
+    return (
+        f"{lead}: {item.evidence.text.strip()[:160]}. Event date {item.event_date}; "
+        f"location {item.event_location}."
+    )
+
+
+def attendance_reply(turn: Turn, settled: SettledRequirements):
+    """An in-person request: the event's date and place first, then one request to the creator.
+
+    Attendance is outside the creator's priced formats, so it is an inquiry. Only the missing
+    details are asked for; once both are in the brand's words the request goes to the creator
+    once, with them, and a later change of date or place goes once more as an update. The event
+    date is never the content's publication date, and a fee named for the event is not a budget.
+    Mixed with other extras, the usual one question about them is asked instead.
+    """
+    source, prior, voice = turn.source, turn.prior, turn.voice
+    candidates = list({item.id: item for item in [*settled.open, *settled.fresh]}.values())
+    attending = [item for item in candidates if item.kind == "in_person"]
+    if not attending or any(item.kind != "in_person" and not item.escalated for item in candidates):
+        return None
+    item = attending[0]
+    fresh = item in settled.fresh
+    asked = bool(set(prior.last_asked or ()) & set(EVENT_FIELDS.values()))
+    text = current_message_text(source)
+    cue = bool(first_match(EVENT_CUE, text))
+    deliverables = turn.reading.patch.get("deliverables")
+    when, where = event_details(
+        source,
+        turn.now.date(),
+        spanish=turn.language == "es",
+        whole=not deliverables,
+        model=turn.model_reading,
+        exclude=(voice.name,),
+    )
+    package = voice.package(turn.sheet.terms.deliverables) if turn.sheet.terms.deliverables else None
+    note, asks_back = None, False
+    if item.escalated:
+        # Once passed on, only a message about the event can change it: a date or a name in
+        # "can the video go live on March 25?" or "send the invoice to Acme" is not the event's.
+        if not cue:
+            return None
+        changed = {
+            field: value
+            for field, value in (("event_date", when), ("event_location", where))
+            if value and value != getattr(item, field)
+        }
+        if not changed:
+            return None
+        updated = item.model_copy(update=changed)
+        reply = voice.attendance_passed(updated.event_date, updated.event_location, corrected=True)
+        note, missing = attendance_note(updated, corrected=True), []
+    else:
+        # A turn about something else ("could he do a TikTok?") leaves the request open.
+        # "¿Y dónde sería?": the brand asks the agent for the event's own logistics.
+        asks_back = (
+            bool(first_match(EVENT_LOGISTICS_QUESTION, text))
+            and (cue or (len(text.split()) <= 5 and not first_match(DEAL_TOPIC, text)))
+            and not (when or where)
+        )
+        if not (fresh or cue or when or where or asks_back or item in settled.insisting):
+            return None
+        updated = item.model_copy(
+            update={
+                "event_date": when or item.event_date,
+                "event_location": where or item.event_location,
+            }
+        )
+        missing = [key for key, field in EVENT_FIELDS.items() if not getattr(updated, field)]
+        if missing and asks_back:
+            reply = voice.attendance_unknown(missing)
+        elif missing:
+            again = asked and not (when or where)
+            reply = voice.attendance_details(missing, again=again, package=package)
+        else:
+            updated = updated.model_copy(update={"escalated": True})
+            reply = voice.attendance_passed(updated.event_date, updated.event_location, package=package)
+            note = attendance_note(updated)
+    # A message about the event changes nothing commercial: a fee is the event's, not a budget,
+    # and its date is not the content's publication date.
+    base = turn.sheet
+    if not deliverables:
+        base = base.model_copy(
+            update={
+                "terms": base.terms.model_copy(update={"brand_amount": prior.terms.brand_amount}),
+                "brand": prior.brand,
+                "highest_brand_amount": prior.highest_brand_amount,
+                "budget_terms": prior.budget_terms,
+            }
+        )
+    publication = base.terms.publication_date
+    if when and str(publication or "") == when != str(prior.terms.publication_date or ""):
+        publication = prior.terms.publication_date
+    if when and deliverables and not publication:
+        # "One Short on Feb 13. The event is on March 15": the other sentence dates the content.
+        publication = content_date(text, turn.now.date(), turn.language) or publication
+    if publication != base.terms.publication_date:
+        issues = {key: value for key, value in base.field_issues.items() if key != "publication_date"}
+        base = base.model_copy(
+            update={
+                "terms": base.terms.model_copy(update={"publication_date": publication}),
+                "field_issues": issues,
+            }
+        )
+    kept = [updated if entry.id == item.id else entry for entry in candidates]
+    held = base.model_copy(
+        update={
+            "reply_language": turn.language,
+            "pending_requirements": kept,
+            "last_asked": [EVENT_FIELDS[key] for key in missing] or None,
+        }
+    )
+    outcome = result(held, "clarifying", reply, tier=1) | (
+        {"answered_topic": "event_logistics"} if asks_back else {}
+    )
+    return outcome | ({"escalated": True, "creator_note": note} if note else {})
+
+
 def requirement_reply(turn: Turn):
     """A request the creator does not price (an event, a buyout): asked once, then passed on."""
     source, prior, sheet, voice, policy = turn.source, turn.prior, turn.sheet, turn.voice, turn.policy
@@ -4358,6 +4582,8 @@ def requirement_reply(turn: Turn):
     with_rights_note = turn.with_rights_note
     if requirements:
         settled = settle_requirements(source, prior, requirements, reading, voice, last_reply)
+        if (outcome := attendance_reply(turn, settled)) is not None:
+            return outcome
         menu = None if sheet.terms.deliverables else list(policy["rates"])
         if menu and menu_listed(menu, voice, last_reply):
             # The formats were the last reply: the brand has them on screen.
