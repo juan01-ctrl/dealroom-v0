@@ -16,6 +16,7 @@ def test_mixed_turn_covers_both(conversation, fixed_workflow_clock, reading, tex
     reply = chat.say(text, reading=reading)
     assert chat.snapshot["deal"]["quote"]["total"] == "1575.00"
     assert "media kit" in reply.lower()
+    assert "same package" in reply and "net 30" not in reply
 
 
 def test_plain_note(conversation, fixed_workflow_clock):

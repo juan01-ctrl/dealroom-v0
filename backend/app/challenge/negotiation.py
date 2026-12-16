@@ -2937,13 +2937,38 @@ def model_questions(model_reading) -> dict:
     }
 
 
-def question_answer(question, voice, quote, tool_answers, source, reply):
-    if (
-        reply
-        and pushes_on_price(source)
-        and first_match(r"\b(?:send|share|enviar|mandar|compartir)\b", question)
+def asks_for_media_kit(question: str) -> bool:
+    return bool(
+        first_match(r"\b(?:send|share|enviar|mandar|compartir)\b", question)
         and first_match(r"\b(?:media kit|kit de prensa)\b", question)
+    )
+
+
+def compact_reply(source: str, prior: DealSheet, outcome: dict, voice: Voice) -> str:
+    reply = outcome.get("reply") or ""
+    if (
+        not prior.quote
+        or outcome.get("candidate")
+        or outcome.get("accept")
+        or outcome.get("fixed_reply")
+        or outcome["sheet"].get("status") != "quoted"
+        or not pushes_on_price(source)
+        or not any(asks_for_media_kit(question) for question, _ in question_sentences(source))
     ):
+        return reply
+    quote = outcome["sheet"].get("quote") or {}
+    before, after = prior.quote["total"], quote.get("total")
+    if after and Decimal(after) < Decimal(before) and same_offer(prior.quote, quote | {"total": before}):
+        new_price = voice.usd(after)
+        return voice.pick(
+            f"I can bring the same package to {new_price}.",
+            f"Puedo ajustar el mismo paquete a {new_price}.",
+        )
+    return reply
+
+
+def question_answer(question, voice, quote, tool_answers, source, reply):
+    if reply and pushes_on_price(source) and asks_for_media_kit(question):
         return voice.pick(
             "I don't have a media kit to send here.",
             "No tengo un media kit para mandar desde acá.",
@@ -4068,7 +4093,7 @@ def read_and_price(
         outcome["reply"], noted = cover_questions(
             source,
             voice,
-            outcome["reply"] or "",
+            compact_reply(source, prior, outcome, voice),
             # Held now, or still with the creator from an earlier turn.
             held=bool(held) or outcome["sheet"].get("status") == "awaiting_review",
             answered=outcome.get("answered_topic"),
