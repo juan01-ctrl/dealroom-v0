@@ -200,6 +200,31 @@ QUESTIONS = {
 }
 
 
+def with_format_codes(raw: dict | None, rates: dict) -> dict | None:
+    """The model's reading with a format it named by its label put back as the rate code.
+
+    The reader is given ``code: label`` and asked for the code; some turns answer with the label
+    ("Instagram Reel"). It is the same format, so it is mapped rather than dropped.
+    """
+    items = ((raw or {}).get("package") or {}).get("items")
+    if not isinstance(items, list):
+        return raw
+    by_label = {
+        label.casefold(): code
+        for labels in LABELS.values()
+        for code, (singular, plural, *_) in labels.items()
+        if code in rates
+        for label in (singular, plural)
+    }
+    mapped = [
+        item | {"format": by_label.get(str(item.get("format", "")).strip().casefold(), item.get("format"))}
+        if isinstance(item, dict)
+        else item
+        for item in items
+    ]
+    return raw | {"package": raw["package"] | {"items": mapped}}
+
+
 def reader_context(state: State, policy: dict, hint: str | None = None) -> dict:
     previous = state.get("previous_deal") or {}
     quote = previous.get("quote") or ((previous.get("published_price") or {}).get("quote"))
@@ -461,7 +486,7 @@ class TurnGraph:
 
     def checked_read(self, state, policy, source_text, raw):
         reading = validate_read(
-            raw,
+            with_format_codes(raw, policy.get("rates", {})),
             source_text,
             policy.get("rates", {}),
             today=datetime.now(UTC).date(),

@@ -15,6 +15,7 @@ gaps, under three rules:
 
 import re
 from datetime import date
+from difflib import get_close_matches
 from decimal import Decimal, InvalidOperation
 from typing import Literal
 
@@ -30,7 +31,7 @@ from .grammar.deliverables import LINE_PATTERNS
 from .grammar.intent import CONDITIONAL, FORGED_APPROVAL, leaves_in_words
 from .grammar.money import injected_spans
 from .grammar.numbers import in_days
-from .languages import SUPPORTED_LANGUAGES, language_code, named_languages
+from .languages import LANGUAGES, SUPPORTED_LANGUAGES, language_code, named_languages
 from .terms import Terms, detect_rights, read_references
 
 # What the brand does to the offer. With Claude, pushback, final_offer, decline_price, decline and
@@ -200,6 +201,40 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip(" \"'")
 
 
+MONTH_NAMES = (
+    "january february march april june july august september october november december "
+    "enero febrero marzo abril mayo junio julio agosto septiembre setiembre octubre noviembre "
+    "diciembre"
+).split()
+LANGUAGE_NAMES = sorted(
+    {name.casefold() for english, spanish, _ in LANGUAGES.values() for name in (english, spanish)}
+)
+FORMAT_NAMES = (
+    "reel reels story stories historia historias tiktok tiktoks short shorts integration "
+    "integrations integración integraciones dedicated dedicado dedicada twitch mention mentions "
+    "mención menciones"
+).split()
+
+
+def respelled(quote: str, names: list[str]) -> str:
+    """The quote with a misspelled known word put right ("febuary" → "february").
+
+    The model read the value and quoted the brand's words for it; the checks below look for the
+    exact word, which a typo hides. Only a word of four letters or more that is close to one of
+    ``names`` and is not itself one is changed, so a different month or language still reads as
+    itself and still contradicts the model.
+    """
+
+    def fix(match: re.Match) -> str:
+        word = match[0].casefold()
+        if len(word) < 4 or word in names:
+            return match[0]
+        close = get_close_matches(word, names, n=1, cutoff=0.8)
+        return close[0] if close else match[0]
+
+    return re.sub(r"[^\W\d_]+", fix, quote)
+
+
 def in_message(quote: str, message: str) -> bool:
     quote = normalize(quote)
     return bool(quote) and quote in normalize(message)
@@ -284,6 +319,10 @@ def valid_package(
     ("but I want an IG Reel as well" keeps the two TikToks). Anything new must be said here.
     """
     carried = {line["code"]: line["quantity"] for line in current or []}
+    read = {item.format: item.quantity for item in package.items}
+    if carried and read == carried and len(read) == len(package.items):
+        # The package as it stands, restated: nothing new to find in the message.
+        return [{"code": code, "quantity": quantity} for code, quantity in carried.items()]
     if not in_message(package.quote, message):
         return None
     items: dict[str, int] = {}
@@ -295,17 +334,20 @@ def valid_package(
         if not in_message(quote, package.quote) or not affirmative_evidence(quote, message):
             return None
         code, quantity = item.format, item.quantity
+        quote = respelled(quote, FORMAT_NAMES)
         counts = item_counts(quote, code)
         if code == "instagram_story" and code not in rates and "stories_set_of_three" in rates:
             if quantity % 3 or counts != {quantity}:
                 return None
             code, quantity = "stories_set_of_three", quantity // 3
         elif code == "stories_set_of_three":
-            if counts != {quantity * 3}:
+            # "a stories set", "un set de historias": the set is the product, counted in sets.
+            names_set = first_match(r"\b(?:sets?|packs?|paquetes?)\b", quote)
+            if counts != {quantity * 3} and not (names_set and counts <= {quantity}):
                 return None
         elif counts != {quantity} and not any(
             any(quantity == value for value, _ in stated_counts(text).get(code, ()))
-            for text in (quote, package.quote)
+            for text in (quote, respelled(package.quote, FORMAT_NAMES))
         ):
             return None
         if code not in rates or code in items:
@@ -401,7 +443,7 @@ def valid_date(
     """A date the quote really states. A day the calendar lacks comes back as an issue."""
     if not affirmative_evidence(read.quote, message):
         return None, None
-    quote = normalize(read.quote)
+    quote = respelled(normalize(read.quote), MONTH_NAMES)
     numbers = {int(n) for n in re.findall(r"[0-9]+", quote)}
     names_month = bool(re.search(rf"\b(?:{MONTH_WORDS[read.month]})\b\.?", quote)) or (
         read.month in numbers and len(numbers) >= 2
@@ -458,7 +500,7 @@ def valid_language(read: ReadLanguage, message: str) -> tuple[str | None, FieldI
     """
     if not affirmative_evidence(read.quote, message):
         return None, None
-    named = named_languages(read.quote)
+    named = named_languages(respelled(read.quote, LANGUAGE_NAMES))
     model_code = language_code(read.code)
     if len(named) == 1:
         code = next(iter(named))
