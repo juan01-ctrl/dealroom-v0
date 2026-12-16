@@ -303,7 +303,13 @@ def check_full(text: str, request: "DraftRequest") -> str | None:
     # The reply speaks to the brand ("you", "ustedes"), never about it (R04: "The brand offered").
     if THIRD_PERSON.search(reply) and not THIRD_PERSON.search(facts):
         return "third_person"
-    if FORBIDDEN.search(reply) or FLOOR_HINT.search(reply) or STATS.search(reply):
+    # A stat is allowed only when the facts state it (her followers, read from her profile).
+    stats = {" ".join(m.lower().split()) for m in STATS.findall(reply)}
+    if (
+        FORBIDDEN.search(reply)
+        or FLOOR_HINT.search(reply)
+        or stats - {" ".join(m.lower().split()) for m in STATS.findall(facts)}
+    ):
         return "forbidden"
     brand = money_values(request.brand_message)
     said = money_values(reply)

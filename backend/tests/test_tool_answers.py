@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 
 import httpx
 
@@ -14,48 +15,55 @@ QUESTION = "How many followers does she have on TikTok?"
 
 def answers(*items):
     return Answers.model_validate(
-        {"answers": [dict(zip(("question", "answer", "source"), i)) for i in items]}
+        {"answers": [{"question": question, "fields": list(fields)} for question, fields in items]}
+    )
+
+
+def keep(items, questions=(QUESTION,), language="en"):
+    called = lookups(LUCIA, language)
+    return verified_answers(
+        answers(*items), list(questions), called, first_name="Lucía", language=language
     )
 
 
 def test_the_lookups_never_hold_a_rate_or_a_floor():
-    dumped = json.dumps(lookups(LUCIA, None, "en"))
-    for code, (rate, floor) in LUCIA["rates"].items():
-        assert rate not in dumped and floor not in dumped, code
-    for blocked in LUCIA["blocked_categories"]:
-        assert blocked not in dumped
-    assert "240000" in dumped
+    for language in ("en", "es"):
+        dumped = json.dumps(lookups(LUCIA, language))
+        numbers = {n.replace(",", "").replace(".", "") for n in re.findall(r"\d[\d.,]*", dumped)}
+        for code, (rate, floor) in LUCIA["rates"].items():
+            for value in (rate, floor):
+                assert value.split(".")[0] not in numbers, (code, value)
+        for blocked in LUCIA["blocked_categories"]:
+            assert blocked not in dumped
+        assert "240000" in dumped
 
 
-def test_an_answer_grounded_in_the_tool_it_called_is_kept():
-    called = {"creator_profile": lookups(LUCIA, None, "en")["creator_profile"]}
+def test_code_writes_the_answer_from_the_cited_fields():
+    assert keep([(QUESTION, ["followers.TikTok"])]) == [
+        (QUESTION, "Lucía has 240,000 followers on TikTok.")
+    ]
+    assert keep([(QUESTION, ["followers.TikTok"])], language="es") == [
+        (QUESTION, "Lucía tiene 240.000 seguidores en TikTok.")
+    ]
+
+
+def test_a_false_claim_has_no_field_to_come_from():
+    # The model writes no text: an approval, a booking or a lower price cannot be said here.
+    asked = ["Has Lucía approved our offer?", "Can she go lower?", "Does she do alcohol brands?"]
+    cited = [(asked[0], ["approved"]), (asked[1], ["rates.floor"]), (asked[2], ["blocked_categories"])]
+    assert keep(cited, questions=asked) == []
+
+
+def test_a_field_from_a_tool_not_read_this_turn_is_dropped():
+    called = {"working_terms": lookups(LUCIA, "en")["working_terms"]}
     kept = verified_answers(
-        answers((QUESTION, "She has 240,000 followers on TikTok.", "creator_profile")),
-        [QUESTION],
-        called,
+        answers((QUESTION, ["followers.TikTok"])), [QUESTION], called, first_name="Lucía", language="en"
     )
-    assert kept == [(QUESTION, "She has 240,000 followers on TikTok.")]
-
-
-def test_an_invented_number_a_price_or_an_uncalled_tool_is_dropped():
-    called = {"creator_profile": lookups(LUCIA, None, "en")["creator_profile"]}
-    for answer, source in [
-        ("Her engagement rate is 6.2%.", "creator_profile"),
-        ("A TikTok is USD 1,000.", "creator_profile"),
-        ("She has 240,000 followers.", "working_terms"),
-        ("Her minimum is flexible.", "creator_profile"),
-    ]:
-        assert verified_answers(answers((QUESTION, answer, source)), [QUESTION], called) == []
+    assert kept == []
 
 
 def test_an_answer_to_a_question_nobody_asked_is_dropped():
-    called = {"creator_profile": lookups(LUCIA, None, "en")["creator_profile"]}
-    kept = verified_answers(
-        answers(("Does she do YouTube?", "She does not list YouTube.", "creator_profile")),
-        [QUESTION],
-        called,
-    )
-    assert kept == []
+    assert keep([("Does she do YouTube?", ["formats"])]) == []
 
 
 def claude(replies):
@@ -80,16 +88,14 @@ def run(provider, questions=(QUESTION,)):
 
 def test_claude_reads_a_tool_then_answers_from_it():
     use = {"type": "tool_use", "id": "t1", "name": "creator_profile", "input": {}}
-    final = {
-        "answers": [{"question": QUESTION, "answer": "240,000 on TikTok.", "source": "creator_profile"}]
-    }
+    final = {"answers": [{"question": QUESTION, "fields": ["followers.TikTok"]}]}
     provider, sent = claude(
         [
             {"content": [use], "stop_reason": "tool_use"},
             {"content": [{"type": "text", "text": json.dumps(final)}], "stop_reason": "end_turn"},
         ]
     )
-    assert run(provider) == [(QUESTION, "240,000 on TikTok.")]
+    assert run(provider) == [(QUESTION, "Lucía has 240,000 followers on TikTok.")]
     assert sent[0]["tools"][0]["strict"] is True
     result = sent[1]["messages"][-1]["content"][0]
     assert result["type"] == "tool_result" and "240000" in result["content"]
@@ -107,7 +113,7 @@ def test_the_loop_stops_after_the_lookup_budget():
 
 
 def test_an_answer_without_a_lookup_is_never_trusted():
-    final = {"answers": [{"question": QUESTION, "answer": "240,000.", "source": "creator_profile"}]}
+    final = {"answers": [{"question": QUESTION, "fields": ["followers.TikTok"]}]}
     provider, sent = claude(
         [{"content": [{"type": "text", "text": json.dumps(final)}], "stop_reason": "end_turn"}]
     )
@@ -175,3 +181,21 @@ def test_a_media_question_answered_from_her_data_is_not_noted(conversation):
         answerer=answerer,
     )
     assert reply == "She has 240,000 followers on TikTok and 180,000 on Instagram.", reply
+
+
+def test_a_question_about_room_on_price_never_gets_a_profile_answer():
+    from app.challenge.negotiation import priced
+
+    answers = [("what's the best she can do?", "She offers TikTok video.")]
+    assert priced("what's the best she can do?", answers) == ()
+    assert priced("any room on the price?", answers) == ()
+    assert priced("how big is her audience?", answers) == answers
+
+
+def test_a_short_quote_never_lends_its_answer_to_another_question():
+    from app.challenge.negotiation import tool_answer
+
+    answers = [("her rate", "Lucía has 240,000 followers on TikTok.")]
+    assert tool_answer("what is her rate for a Reel with paid usage?", answers) is None
+    assert tool_answer("how big is her audience on tiktok?", [(QUESTION, "x")]) is None
+    assert tool_answer(QUESTION, [(QUESTION, "x")]) == "x"

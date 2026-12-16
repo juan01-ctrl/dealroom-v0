@@ -2458,7 +2458,7 @@ def working_answer(question: str, voice: Voice, formats=(), answers=()) -> str |
     for topic, pattern in WORKING_TOPICS.items():
         if first_match(pattern, question) and (answer := voice.working_term(topic, formats)):
             return answer
-    return tool_answer(question, answers)
+    return tool_answer(question, priced(question, answers))
 
 
 def information_reply(topic, voice, quote, source="", notes=None) -> str:
@@ -2850,13 +2850,20 @@ def only_escalates(source: str) -> bool:
 
 
 def tool_answer(question: str, answers) -> str | None:
-    """Claude's checked answer from the creator's data (tools.py) to this question, if any."""
-    asked = normalize(question)
+    """Code's answer from the creator's data (tools.py) to this question, if any. The quote must
+    be most of the question: a short quote ("her rate") never lends its answer to another one."""
+    asked = normalize(question).strip(" ?¿")
     for quote, answer in answers:
         quoted = normalize(quote).strip(" ?¿")
-        if quoted and (quoted in asked or asked.strip(" ?¿") in quoted):
+        if quoted and (quoted == asked or (quoted in asked and 2 * len(quoted) >= len(asked))):
             return answer
     return None
+
+
+def priced(question: str, answers):
+    """A question about price or room on it is never answered from her profile: the lowest-price
+    and pricing paths answer it."""
+    return () if first_match(LOWEST_PRICE, question) or first_match(PRICE_PUSH, question) else answers
 
 
 def model_questions(model_reading) -> dict:

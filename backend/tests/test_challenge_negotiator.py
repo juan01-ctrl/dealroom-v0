@@ -300,7 +300,7 @@ def test_a_faithful_rewrite_is_still_checked_by_code():
     assert outcome.rejected == "new_amount"
 
 
-def test_the_fact_check_sees_the_brand_message():
+def test_the_fact_check_sees_the_brand_amounts_not_its_words():
     import httpx
 
     from app.challenge.models import model_drafter
@@ -325,5 +325,7 @@ def test_the_fact_check_sees_the_brand_message():
     written = asyncio.run(exercise())
     assert written.verified
     checked = json.loads(seen[1]["messages"][0]["content"])
-    assert checked["brand_latest"] == "We can do 1800, final."
+    # Its amounts only: the brand's words never reach the checker.
+    assert checked["brand_amounts"] == ["1800"]
+    assert "final" not in json.dumps(checked).replace(FACTS, "")
     assert checked["facts"] == FACTS
