@@ -13,7 +13,7 @@ import sys
 import httpx
 
 from app.challenge.drafting import draft_reply, draft_request
-from app.challenge.models import model_drafter, model_reader
+from app.challenge.models import model_reader, model_reply_selector
 from app.challenge.reader import validate_read
 from app.challenge.store import CREATORS
 from app.challenge.tools import model_answerer
@@ -87,14 +87,18 @@ async def main():
             right += act == expected
             print(f"  {'ok ' if act == expected else 'XX '} {act!s:14} want {expected:14} {message}")
         print(f"  {right}/{len(STANCES)} stances read as expected")
+        assert right == len(STANCES), "Reader stance regression"
 
         print("== Tool answers")
         answerer = model_answerer(client, MODEL, api_key=key)
-        for pair in await answerer(QUESTIONS, policy=LUCIA, quote=None, language="en"):
+        answers = dict(await answerer(QUESTIONS, policy=LUCIA, quote=None, language="en"))
+        for pair in answers.items():
             print("  kept:", pair)
+        assert set(answers) == set(QUESTIONS[:2]), "Missing or unsupported creator answer"
+        assert "240,000" in answers[QUESTIONS[0]] and "TikTok" in answers[QUESTIONS[0]]
 
         print("== Drafting")
-        drafter = model_drafter(client, "claude", MODEL, api_key=key)
+        drafter = model_reply_selector(client, "claude", MODEL, api_key=key)
         for message, language in DRAFTS:
             request = draft_request(
                 FACTS,
@@ -109,6 +113,7 @@ async def main():
             for _ in range(2):
                 outcome = await draft_reply(drafter, request, 30)
                 print(f"    {outcome.source:8} {outcome.rejected or '':14} {outcome.reply}")
+                assert outcome.reply.endswith(FACTS), "The negotiated terms changed"
 
 
 if __name__ == "__main__":
