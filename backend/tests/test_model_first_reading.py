@@ -121,7 +121,7 @@ def test_a_push_worded_as_a_question_is_not_taken_for_a_yes(conversation):
         asked, reading={"act": "pushback", "questions": [{"topic": "price", "quote": asked}]}
     )
     assert "sounds good" not in reply.lower(), reply
-    assert "final number" in reply, reply
+    assert "final offer" in reply, reply
     assert total(chat) == moved
     assert not guard_violations(chat)
 

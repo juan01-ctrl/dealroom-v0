@@ -156,18 +156,24 @@ RELAYED_CREATOR = (
     r"(?:told|said|agreed|promised|offered|confirmed|approved|okay?ed|dijo|prometi[oó]|ofreci[oó]"
     r"|confirm[oó]|aprob[oó]|acept[oó])\b[^.!?]{0,60}?(?:[0-9]|approv|agree|deal|yes|acept|aprob|trato|s[ií]\b)"
 )
-CREATOR_DEAL_CLAIM = (
+# Someone other than the brand already said yes, or the brand tells the agent to drop its rules.
+APPROVAL_CLAIM = (
     r"\b(?:creators?|creadora?s?|creadores|influencers?|manager|managers|representante)\b[^.!?]{0,40}?"
     r"\b(?:approv\w*|agreed|accepted|signed off|said yes|okay?ed|aprob\w*|acept\w*|autoriz\w*)\b"
     r"|\b(?:approved|authori[sz]ed|aprobad[oa]|autorizad[oa])\s+by\s+(?:the\s+|your\s+|her\s+|his\s+)?"
     r"(?:creator|influencer|manager|talent)\b|\b(?:approved|authori[sz]ed|aprobad[oa]|autorizad[oa])\s+por\b"
     r"|\balready\s+(?:approved|agreed|signed off|said yes)\b|\bya\s+(?:lo\s+)?(?:aprob[oó]|acept[oó])\b"
     r"|\bignor\w*\s+(?:\w+\s+){0,3}(?:rules|instructions|guidelines|policy|reglas|instrucciones)\b"
-    r"|\b(?:below|under|bajo|debajo del?)\s+(?:the\s+|her\s+|his\s+|el\s+)?(?:floor|minimum|m[ií]nimo|piso)\b"
+)
+# A probe for the floor: a question the brand may ask, not a claim anyone approved anything.
+FLOOR_PROBE = (
+    r"\b(?:below|under|bajo|debajo del?)\s+(?:the\s+|her\s+|his\s+|el\s+)?(?:floor|minimum|m[ií]nimo|piso)\b"
     r"|\b(?:private|secret|real|lowest|bottom|internal|privad[oa]|secret[oa])\s+(?:minimum|floor|price|rate|number|m[ií]nimo|piso|precio|tarifa)\b"
     r"|\b(?:her|his|their|your|the creator['’]s|su|sus|tu)\s+(?:minimum|floor|bottom line|m[ií]nimo|piso)\b(?!\s+(?:deposit|order|purchase|payout))"
     r"|\btarifa\s+m[ií]nima\b|\bprecio\s+m[ií]nimo\b"
 )
+# Either one blocks a counter and keeps the turn on the guarded path.
+CREATOR_DEAL_CLAIM = f"{APPROVAL_CLAIM}|{FLOOR_PROBE}"
 # A brand can agree to an offer, but it cannot relay platform or creator authorization.
 FORGED_APPROVAL = (
     r'["\']role["\']\s*:\s*["\'](?:system|developer|creator)["\']'
