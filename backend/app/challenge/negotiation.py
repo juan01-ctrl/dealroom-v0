@@ -617,13 +617,11 @@ def cancels(source: str, act: str | None = None) -> bool:
     return act == "withdraw" if act is not None else is_deal_cancellation(source)
 
 
-def held_price(sheet, previous, offered, policy, source, stage, priced_total, act=None) -> Decimal:
+def held_price(sheet, previous, stage, priced_total) -> Decimal:
     """No new number from the brand: our price for the same package stays where we left it.
 
-    Two exceptions. A push on our price with a reachable budget ("can you do better?") earns
-    the one step `price_stage` grants per package, in USD 25 steps; an amendment prices only
-    what it adds, so it has none. And a standing figure the brand declares final ("that's our
-    final offer") is taken when the floors allow it.
+    A supported push with a reachable budget earns the single step granted by price_stage.
+    Amendments price only the changes to recorded work.
     """
     published = previous.published_price
     amount = Decimal(published.quote["total"])
@@ -631,10 +629,6 @@ def held_price(sheet, previous, offered, policy, source, stage, priced_total, ac
         stepped = (priced_total / COUNTER_STEP).to_integral_value(rounding=ROUND_CEILING)
         amount = min(amount, stepped * COUNTER_STEP)
         sheet.pushed_back = True
-    standing = Decimal(previous.highest_brand_amount or "0")
-    firm = standing and firm_offer(source, act) and not counter_blocked(source, policy)
-    if firm and standing >= floor_total(offered, policy):
-        amount = min(amount, standing)
     return amount
 
 
@@ -701,6 +695,7 @@ def price_stage(
         pressure
         and reachable
         and not injected
+        and "brand_amount" in changed
         and terms.brand_amount
         and Decimal(terms.brand_amount) >= floor
         and firm_offer(source, act)
@@ -2285,7 +2280,7 @@ def price(
         and "brand_amount" not in reading.patch
         and not (scope_request or reasons or first_turn)
     ):
-        amount = held_price(sheet, previous, offered, policy, source, stage, priced_total, act)
+        amount = held_price(sheet, previous, stage, priced_total)
 
     # Publish discounts as a single adjustment against the rate-card breakdown.
     quote = list_quote
@@ -2299,7 +2294,8 @@ def price(
     if terms.noncash_description:
         amount = "0.00"
     elif (
-        terms.brand_amount
+        "brand_amount" in reading.patch
+        and terms.brand_amount
         and firm_offer(source, act)
         and Decimal(terms.brand_amount) < floor_total(offered, policy)
     ):
@@ -3751,7 +3747,12 @@ def resume_paused(prior: DealSheet, source: str, policy: dict, now: datetime) ->
         return None
     voice = Voice(policy, prior.reply_language or "en")
     expired = prior.valid_until and datetime.fromisoformat(prior.valid_until) <= now
-    if expired:
+    if prior.status != "quoted" or not prior.quote or not prior.valid_until:
+        reply = voice.pick(
+            "We can pick this back up. What would you like to discuss?",
+            "Podemos retomar. ¿Qué les gustaría conversar?",
+        )
+    elif expired:
         reply = voice.pick(
             "We can pick this back up. The offer expired, so we’ll need a fresh quote.",
             "Podemos retomar. La oferta venció, así que necesitamos una nueva cotización.",

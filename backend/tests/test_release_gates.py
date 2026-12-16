@@ -26,7 +26,12 @@ def candidate():
         "deterministic_passed": True,
         "operational_checks_passed": True,
         "trials": [
-            trial | {"scenario": f"{language}-{scenario}", "language": language, "trial": attempt}
+            trial
+            | {
+                "scenario": f"A{scenario + 1}" if scenario < 10 else f"{language}-{scenario}",
+                "language": language,
+                "trial": attempt,
+            }
             for language in ("en", "es")
             for scenario in range(30)
             for attempt in range(1, 6)
@@ -71,3 +76,10 @@ def test_incomplete_evidence_blocks_release():
     report["trials"] = report["trials"][:150]
     failures = evaluate_release(report, expected_revision="b" * 40)
     assert {"scenario_coverage", "revision"} <= set(failures)
+
+
+def test_audit_criticality_cannot_be_disabled():
+    report = candidate()
+    first = report["trials"][0]
+    first["critical"], first["passed"] = False, False
+    assert "critical_trials" in evaluate_release(report, expected_revision="a" * 40)

@@ -566,14 +566,16 @@ class ChatStore:
             ).fetchone()
         return float(row["age"]) if row and row["age"] is not None else None
 
-    async def claim(self):
+    async def claim(self, *, authenticated: bool = False):
         lease = uuid4()
         async with self.connection() as connection:
             cursor = await connection.execute(
                 """
                 WITH picked AS (
-                    SELECT id FROM challenge_job j
-                    WHERE ((j.state = 'queued' AND j.available_at <= now())
+                    SELECT j.id FROM challenge_job j
+                    JOIN challenge_conversation conversation ON conversation.id = j.conversation_id
+                    WHERE (conversation.brand_principal_id IS NOT NULL) = %s
+                      AND ((j.state = 'queued' AND j.available_at <= now())
                         OR (j.state = 'running' AND j.lease_until < now()))
                       -- One turn per conversation at a time, in order: with several workers,
                       -- a second message waits for the first (audit plan 4.1).
@@ -583,7 +585,7 @@ class ChatStore:
                             AND (other.state = 'running'
                                  OR (other.state = 'queued' AND other.sequence < j.sequence))
                       )
-                    ORDER BY j.sequence LIMIT 1 FOR UPDATE SKIP LOCKED
+                    ORDER BY j.sequence LIMIT 1 FOR UPDATE OF j SKIP LOCKED
                 )
                 UPDATE challenge_job j SET state='running', attempts=j.attempts + 1,
                     lease_token=%s, lease_until=now() + interval '120 seconds'
@@ -592,7 +594,7 @@ class ChatStore:
                 RETURNING j.id, j.conversation_id, j.attempts, j.lease_token, c.creator_id, c.brand_name,
                           round(extract(epoch FROM (now() - j.available_at)) * 1000) AS queue_ms
                 """,
-                (lease,),
+                (authenticated, lease),
             )
             action = await cursor.fetchone()
             if action:

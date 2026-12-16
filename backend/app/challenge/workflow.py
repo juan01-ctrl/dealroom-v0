@@ -1023,9 +1023,7 @@ async def run_graph(graph, payload, config, announce=None, **options):
         return latest
 
 
-def blocked_action(action, runtime):
-    if runtime and runtime.get("production") and runtime.get("publication_mode") != "autonomous":
-        return HELD, {"type": "PublicationPaused", "terminal": True}
+def blocked_action(action):
     if action.get("attempts", 1) > 3:
         return FAILED, {"type": "AttemptsExhausted", "terminal": True}
     return None
@@ -1038,13 +1036,22 @@ def log_unexpected_turn_error(action, error, *, production: bool):
         logger.exception("Chat turn %s failed unexpectedly", action["id"])
 
 
+async def claim_turn(store, runtime):
+    if not runtime or not runtime.get("production"):
+        return await store.claim()
+    if runtime.get("publication_mode") == "autonomous":
+        return await store.claim(authenticated=True)
+    return None
+
+
 async def process_one(store, graph, runtime=None):
     """Run one queued brand turn. ``runtime`` is stamped on the turn's log record.
 
     Nothing a turn raises escapes: transient errors retry, anything else ends the turn with a
     holding reply to the brand, a failed state in the creator's inbox and a logged trace.
     """
-    action = await store.claim()
+    action = await claim_turn(store, runtime)
+    production = bool(runtime and runtime.get("production"))
     if action is None:
         return False
     started = perf_counter()
@@ -1056,10 +1063,9 @@ async def process_one(store, graph, runtime=None):
             await record_phase(action, phase)
 
     state = result = failure = None
-    production = bool(runtime and runtime.get("production"))
     budget_token = active_budget.set(TurnBudget() if production else None)
     try:
-        if blocked := blocked_action(action, runtime):
+        if blocked := blocked_action(action):
             await give_up(store, action, terminal=True)
             result, failure = blocked
             return True

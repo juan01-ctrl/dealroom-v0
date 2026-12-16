@@ -46,3 +46,18 @@ def test_budget_exhaustion(monkeypatch):
     assert budget.remaining() == 0
     with pytest.raises(TimeoutError):
         budget.take_call()
+
+
+def test_review_only_does_not_claim_or_publish():
+    import asyncio
+
+    from app.challenge.workflow import process_one
+
+    class Store:
+        async def claim(self):
+            raise AssertionError("Review-only workers must leave the job queued")
+
+    result = asyncio.run(
+        process_one(Store(), None, {"production": True, "publication_mode": "review_only"})
+    )
+    assert not result

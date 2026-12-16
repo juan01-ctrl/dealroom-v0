@@ -8,7 +8,7 @@ Provision the issuer and stable subject in `challenge_principal` with the corres
 
 ## Worker and recovery
 
-Production defaults to `DEALROOM_PUBLICATION_MODE=review_only`. This puts turns into a holding state in the existing failed-turn review surface. Autonomous publication requires `DEALROOM_PUBLICATION_MODE=autonomous` and a passed release checklist.
+Production defaults to `DEALROOM_PUBLICATION_MODE=review_only`. This leaves authenticated jobs queued without sending a reply. A separate authenticated review workflow remains required before pilot use. Demo workers are fenced from claiming authenticated jobs. Autonomous publication requires `DEALROOM_PUBLICATION_MODE=autonomous` and a passed release checklist.
 
 Provider work gets 22 seconds and at most eight requests per claim. This leaves three seconds inside the 25-second publication target for database work. An expired lease cannot publish a reply even if a replacement worker has yet to claim the job.
 

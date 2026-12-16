@@ -15,7 +15,7 @@ def test_production_fails_closed_without_identity():
 
 def test_resource_isolation():
     import asyncio
-    from uuid import uuid4
+    from uuid import UUID, uuid4
 
     from app.challenge.auth import SESSION_COOKIE, digest
 
@@ -54,6 +54,8 @@ def test_resource_isolation():
             response = client.post("/conversations", json=payload, headers=headers)
             assert response.status_code == 202, response.text
             chat = response.json()["conversation_id"]
+            assert asyncio.run(store.claim()) is None
+            assert asyncio.run(store.claim(authenticated=True))["conversation_id"] == UUID(chat)
             assert client.get(f"/conversations/{chat}").status_code == 200
             client.cookies.set(SESSION_COOKIE, outsider_token)
             assert client.get(f"/conversations/{chat}").status_code == 404

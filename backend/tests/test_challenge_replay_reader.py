@@ -316,20 +316,24 @@ REEL_AT_1000 = (
 
 
 @pytest.mark.parametrize(
-    "message",
+    ("message", "expected"),
     [
-        "1000 is really our maximum, that is final. If it doesn't work we'll have to walk away.",
-        "That is our final offer, sorry.",
-        "USD 1,000, take it or leave it.",
-        "Es nuestra oferta final.",
+        (
+            "1000 is really our maximum, that is final. If it doesn't work we'll have to walk away.",
+            "1100.00",
+        ),
+        ("That is our final offer, sorry.", "1200.00"),
+        ("USD 1,000, take it or leave it.", "1100.00"),
+        ("Es nuestra oferta final.", "1200.00"),
     ],
 )
-def test_a_final_offer_that_repeats_the_budget_is_met_when_the_floor_allows_it(message):
+def test_opening_budget_is_not_a_previously_countered_final_offer(message, expected):
     opened = decide(REEL_AT_1000, profile="lucia")
     assert opened["sheet"]["quote"]["total"] == "1200.00"
     final = decide(message, previous=opened["sheet"], profile="lucia")
     assert final["sheet"]["status"] == "quoted"
-    assert final["sheet"]["quote"]["total"] == "1000.00"
+    assert final["sheet"]["quote"]["total"] == expected
+    assert not final.get("accept")
 
 
 @pytest.mark.parametrize(

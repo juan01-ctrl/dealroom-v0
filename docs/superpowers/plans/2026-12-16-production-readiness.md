@@ -245,3 +245,29 @@ Run in the same isolated environment as CI. The new release gate consumes the ge
 - [ ] **Automatic stop** — On any authority, confidentiality, duplicate publication or false commitment incident, disable autonomous publication immediately. Also pause expansion for p95 over 15 s, provider error rate over 5% or fallback over 15% for two consecutive 15-minute windows with at least 30 turns each. Route uncertain turns to authenticated review. Never downgrade to demo access.
 - [ ] **Recovery** — Drain in-flight work, fence stale leases and reconcile pending IDs against committed offers and agreements. Preserve approvals and history. Roll back to a compatible authenticated artifact only. If none exists, stay review-only. Re-run the failed cases and all safety gates before resuming.
 - [ ] **Done** — Archive the redacted gate report, human scores, restore timings, monitoring links and release decision in the release checklist. Close the implementation only after the full cohort satisfies the same gates for seven days.
+
+## Implementation record
+
+The work is on `codex/production-readiness`. Each implementation below has targeted regression coverage. The original checklist also contains release work that requires separate evidence.
+
+| Task | Implemented and tested | Remaining plan work |
+|---|---|---|
+| 1 | Shared post-merge amount validation. Competitor quotes, historical amounts and metrics cannot enter pricing on the tested paths. Repeated identical numbers retain clause provenance. Comparisons receive a clarification. | Extend the evidence matrix for unusual currencies, unit prices and cross-sentence conditions. |
+| 2 | Positive price pressure, corroborated firm intent and a counter fingerprint tied to the amount, terms and pricing policy. A lower figure receives its own counter. | Exercise persisted counters across the full rights, policy revision, expiry and provider matrix. |
+| 3 | Opening withdrawal corroboration, requirement evidence, persisted pause and unchanged offer expiry on resumption. | Verify approval races and paid amendments while paused against the release matrix. |
+| 4 | Mixed price and media questions both receive a response. Verified same-scope concessions can state only the new price. Plain launch notes get a short acknowledgment. | A general persisted concern planner and broader conversation coverage remain. |
+| 5 | Platform-aware public facts, a typed filming setup, injected-question filtering and no raw working-term text in the model's lookup projection. | The bounded lookup loop remains. Run the full topic and locale matrix before release. |
+| 6 | The worker and evaluation harness now select a reviewed localized courtesy. Code keeps commercial clauses intact and sends a deterministic fallback. | Human tone and brevity ratings, and broader response sequencing. |
+| 7 | OIDC configuration, opaque sessions, CSRF, identity-bound creator and brand access, stream checks and shared request limits. Isolation tested with synthetic sessions. | Verify login, logout, expiry and callbacks through a staging issuer and browser. |
+| 8 | Expired-lease fencing, replay with one visible reply, review-only production default. | Crash and restore rehearsal, end-to-end review workflow and shadow mode. |
+| 9 | Production provider deadline and call cap, and redacted operational turn records. | Staging load measurements, retention automation and cost reporting. |
+| 10 | Asserted Claude smoke checks, CLI evidence validation, operational notes and release checklist. | Complete the bilingual trial corpus, record human review and run the complete promotion gates. |
+
+The latest live conversation checks asserted these outcomes with Claude Haiku 5.5 and local Qwen3 4B on isolated PostgreSQL.
+
+- A comparison against another creator's USD 1,400 quote kept the USD 1,650 offer and asked whether it was the brand's budget.
+- A single message containing a price objection and a media-kit request received a USD 1,575 same-package concession and an explicit answer about kit availability.
+- A launch note kept the USD 1,650 offer and received a short acknowledgment without a scope promise.
+- The local configuration also recognized a misspelled objection. Claude's separate smoke run matched all nine original stances, kept the two supported public facts and preserved its commercial body on all six checks.
+
+These live cases use synthetic briefs and single conversation runs. The 300-trial release matrix, staging load and restore evidence, issuer validation and independent bilingual review remain release requirements.

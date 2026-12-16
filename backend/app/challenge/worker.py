@@ -203,7 +203,7 @@ async def main():
         logger.info("Worker running %s turn(s) at once", concurrency)
         try:
             await asyncio.gather(
-                watch_progress(store),
+                *(() if runtime.get("publication_mode") == "review_only" else (watch_progress(store),)),
                 *(run_loop(store, graph, runtime) for _ in range(concurrency)),
             )
         finally:
