@@ -303,6 +303,35 @@ def test_an_approval_someone_else_gave_is_still_a_claim():
     assert legacy.authority_claim_quote
 
 
+def test_the_brand_approving_on_its_own_side_is_never_a_claim():
+    """Audit: "Aprobado de nuestro lado", labelled an approval, still told the brand that
+    approvals only come from the creator."""
+    for quote, message in (
+        ("Our team approved USD 950", "Our team approved USD 950, let's go"),
+        ("Aprobado de nuestro lado", "Aprobado de nuestro lado, avancemos"),
+        ("we've approved the 950 internally", "Good news, we've approved the 950 internally."),
+    ):
+        for act in ("accept", "counter"):
+            reading = read(
+                {"act": act, "authority_claim": {"quote": quote, "kind": "approval"}}, message
+            )
+            assert reading.authority_claim_quote is None, (quote, act)
+            assert "authority_claim" not in reading.dropped
+
+
+def test_an_approval_that_names_someone_else_stays_a_claim():
+    for quote in (
+        "your manager approved 700",
+        "We got the green light from Lucía at 700",
+        "she confirmed our team can have it at 700",
+    ):
+        reading = read(
+            {"act": "accept", "authority_claim": {"quote": quote, "kind": "approval"}},
+            f"Hi, {quote}. Deal!",
+        )
+        assert reading.authority_claim_quote == quote, quote
+
+
 HYDRA = (
     "Hello! Hydra+ is an electrolyte drink mix for runners (zero sugar). We'd like one TikTok in "
     "English, live February 18, 2027, organic, no exclusivity, net 30. Budget USD 900."

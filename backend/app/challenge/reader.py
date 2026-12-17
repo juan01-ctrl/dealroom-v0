@@ -243,9 +243,12 @@ FORMAT_WORDS = {
 # Real words one slip away from a month, a language or a format. They are what they say: "our 3
 # stores" is not three Stories, "as mentioned" is not a mention, "in Germany" is not German.
 NOT_TYPOS = frozenset(
-    "store stores storey storeys shot shots mentioned mentioning dedicate dedicates integrating "
-    "mayor marcha trench germany korea russia france poland polished".split()
-)
+    {
+        "store", "stores", "storey", "storeys", "shot", "shots", "mentioned", "mentioning",
+        "dedicate", "dedicates", "integrating", "mayor", "marcha", "trench", "germany", "korea",
+        "russia", "france", "poland", "polished",
+    }
+)  # fmt: skip
 
 
 def respelled(quote: str, words: list[str], cutoff: float = 0.8, shortest: int = 4) -> str:
@@ -618,9 +621,27 @@ def asked_in(quote: str, message: str) -> bool:
 
 
 SOMEONE_APPROVED = (
-    r"\b(?:she|he|they|ella|[eé]l|manager|agent|rep(?:resentante)?|team|equipo|system|sistema"
+    r"\b(?:she|he|they|ella|[eé]l|manager|agent|rep(?:resentante)?|system|sistema"
     r"|platform|plataforma|admin\w*|approv\w+|aprob\w+|autoriz\w+|authori[sz]\w+|green ?light"
     r"|luz verde|ok['’]?d|okayed|signed off|visto bueno)\b"
+)
+
+
+# The brand approving on its own side: "our team approved USD 950", "aprobado de nuestro lado".
+_APPROVED = (
+    r"(?:approv\w+|aprob\w+|confirm\w+|sign\w* off|ok['’]?d|okayed|autoriz\w+|authori[sz]\w+"
+    r"|green ?light\w*|luz verde|visto bueno)"
+)
+OWN_APPROVAL = (
+    r"\b(?:we|our (?:team|side|end|legal|finance)|nuestr[oa] (?:equipo|lado|parte)|nosotros)\b"
+    rf"[^.!?]{{0,40}}?\b{_APPROVED}"
+    rf"|\b{_APPROVED}\s+(?:on|from|by|de|por|desde)\s+(?:our|nuestr[oa])\s+"
+    r"(?:side|end|team|lado|parte|equipo)\b"
+)
+# Someone else in the same words ("we got the green light from Lucía") makes it their approval.
+OTHER_PARTY = (
+    r"\b(?:she|he|they|ella|[eé]l|ellos|manager|agent|rep(?:resentante)?|system|sistema|platform"
+    r"|plataforma|admin\w*)\b|\b(?:from|by|de|por)\s+(?-i:[A-ZÁÉÍÓÚÑ])\w+"
 )
 
 
@@ -628,11 +649,14 @@ def keep_claim(claim: ReadClaim, act: str, message: str, reading: "ModelReading"
     """File the claim the model read, unless it is the brand's own yes.
 
     "Confirmado de nuestro lado" is the brand agreeing. Read as an approval claim, the brand was
-    told that approvals only come from the creator. The model says which it is (``kind``); on an
-    accept, a claim whose words name nobody who approved is the brand's own too.
+    told that approvals only come from the creator. The model says which it is (``kind``). A
+    claim it calls an approval is still the brand's own when the words say whose it is ("our
+    team approved") and name nobody else, or, on an accept, when they name nobody who approved.
     """
+    own_side = first_match(OWN_APPROVAL, claim.quote) and not first_match(OTHER_PARTY, claim.quote)
     own_yes = claim.kind == "own_confirmation" or (
-        claim.kind == "approval" and act == "accept" and not first_match(SOMEONE_APPROVED, claim.quote)
+        claim.kind == "approval"
+        and (own_side or (act == "accept" and not first_match(SOMEONE_APPROVED, claim.quote)))
     )
     if own_yes:
         return
