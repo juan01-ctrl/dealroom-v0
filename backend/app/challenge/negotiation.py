@@ -3048,7 +3048,13 @@ def priced(question: str, answers):
 def model_questions(model_reading) -> dict:
     """What the model read the brand as asking, for ``cover_questions``."""
     if not model_reading:
-        return {"model_topics": (), "price_quotes": (), "offer_quotes": (), "tool_answers": ()}
+        return {
+            "model_topics": (),
+            "price_quotes": (),
+            "offer_quotes": (),
+            "option_quotes": None,
+            "tool_answers": (),
+        }
     return {
         # Claude read the whole turn: a sentence it did not read as a question is not one to
         # note for the creator ("Is there really no wiggle room at all?" is the push itself).
@@ -3056,6 +3062,7 @@ def model_questions(model_reading) -> dict:
         "model_topics": model_reading.question_topics,
         "price_quotes": model_reading.price_quotes,
         "offer_quotes": model_reading.offer_quotes,
+        "option_quotes": model_reading.option_quotes,
         "tool_answers": model_reading.answers,
     }
 
@@ -3090,20 +3097,28 @@ def compact_reply(source: str, prior: DealSheet, outcome: dict, voice: Voice) ->
     return reply
 
 
-# "If we wanted to run it as an ad for a month, how much would that be?"
-USAGE_PRICE = (
-    r"\b(?:paid usage|whitelisting|ads?|paid media|boost\w*|pauta\w*|paut[ae]r\w*|anuncios?)\b[^?]*"
-    r"\b(?:how much|cost|price|cu[aá]nto|costo|precio|sale|saldr[ií]a|ser[ií]a)\b"
-    r"|\b(?:how much|cost|price|cu[aá]nto|costo|precio)\b[^?]*"
-    r"\b(?:paid usage|whitelisting|ads?|paid media|boost\w*|pauta\w*|paut[ae]r\w*|anuncios?)\b"
-)
+# Support for a turn the model did not read: "si lo quisiéramos pautar un mes, ¿cuánto sería?".
+# Only words that mean paid usage itself: "the ad" is often the sponsored post, whose price is
+# the quote ("how much would the ad cost?").
+USAGE_WORDS = r"\b(?:paid usage|whitelisting|paid media|pauta\w*|paut[ae]r\w*|uso pago)\b"
+PRICE_WORDS = r"\b(?:how much|cost|price|cu[aá]nto|costo|precio|saldr[ií]a|ser[ií]a)\b"
+USAGE_PRICE = rf"{USAGE_WORDS}[^?]*{PRICE_WORDS}|{PRICE_WORDS}[^?]*{USAGE_WORDS}"
 
 
-def usage_price_answer(question, voice, quote) -> str | None:
+def usage_price_answer(question, voice, quote, option_quotes=None) -> str | None:
     """What paid usage would add to an organic offer, from the rate card: an option's price is
-    public and code computes it, so the brand hears a number instead of nothing."""
+    public and code computes it, so the brand hears a number instead of nothing.
+
+    Whether the brand asks for it is the model's reading (topic ``option_price``). The pattern
+    only stands in on a turn the model did not read (``option_quotes`` is None).
+    """
     terms = (quote or {}).get("offer_terms") or {}
-    if not terms or terms.get("paid_usage_days") or not first_match(USAGE_PRICE, question):
+    asked = (
+        first_match(USAGE_PRICE, question)
+        if option_quotes is None
+        else quoted_in(question, option_quotes)
+    )
+    if not terms or terms.get("paid_usage_days") or not asked:
         return None
     extra = renewal_price(quote, voice.policy)
     if extra is None:
@@ -3114,13 +3129,15 @@ def usage_price_answer(question, voice, quote) -> str | None:
     )
 
 
-def question_answer(question, voice, quote, tool_answers, source, reply, sentence=None):
+def question_answer(
+    question, voice, quote, tool_answers, source, reply, sentence=None, option_quotes=None
+):
     if reply and pushes_on_price(source) and asks_for_media_kit(question):
         return voice.pick(
             "I don't have a media kit to send here.",
             "No tengo un media kit para mandar desde acá.",
         )
-    return usage_price_answer(sentence or question, voice, quote) or working_answer(
+    return usage_price_answer(sentence or question, voice, quote, option_quotes) or working_answer(
         question, voice, quoted_formats(quote), tool_answers
     )
 
@@ -3192,6 +3209,7 @@ def cover_questions(
     model_topics=(),
     price_quotes=(),
     offer_quotes=(),
+    option_quotes=None,
     read_questions=None,
     tool_answers=(),
     quote=None,
@@ -3239,7 +3257,9 @@ def cover_questions(
             # for the creator, so the model's topic must not note it again (it did in a retest).
             answered_here.add(question)
             continue
-        if working := question_answer(question, voice, quote, tool_answers, source, reply, sentence):
+        if working := question_answer(
+            question, voice, quote, tool_answers, source, reply, sentence, option_quotes
+        ):
             # Her working terms or her data (tools.py) answer it: nothing to note or defer.
             if working not in reply and working not in working_answers:
                 working_answers.append(working)

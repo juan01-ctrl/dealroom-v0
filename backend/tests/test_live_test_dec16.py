@@ -667,6 +667,40 @@ def test_a_push_on_the_price_still_gets_the_price_question():
     assert "USD 950" in second["reply"]
 
 
+def test_the_price_of_the_ad_itself_is_not_the_price_of_paid_usage():
+    """Audit: "how much would the ad cost again?" got the add-on price for paid usage."""
+    for asked in ("Sorry, how much would the ad cost again?", "What's the price for the ad?"):
+        _, second = talk(
+            "lucia",
+            (HYDRA, None),
+            (asked, {"act": "question", "question_quotes": [asked], "question_topics": ["price"]}),
+        )
+        assert "Paid usage is extra" not in second["reply"], second["reply"]
+        assert "USD 950" in second["reply"]
+    # Without a reading, "ad" alone no longer reads as paid usage either.
+    _, second = talk("lucia", (HYDRA, None), ("How much would the ad cost again?", None))
+    assert "Paid usage is extra" not in second["reply"]
+
+
+def test_the_price_of_an_option_is_answered_when_the_model_reads_one():
+    asked = "If we wanted to run it as an ad for a month, how much would that be?"
+    _, second = talk(
+        "lucia",
+        (HYDRA, None),
+        (
+            asked,
+            {
+                "act": "question",
+                "question_quotes": [asked],
+                "question_topics": ["option_price"],
+                "option_quotes": [asked],
+            },
+        ),
+    )
+    # The usage path already prices it in full: said once, not again by the option answer.
+    assert second["reply"].count("USD 300") == 1, second["reply"]
+
+
 CASA = (
     "Hola Lu! Somos Casa Brasa, hacemos velas de soja artesanales. Nos encantaría un reel para "
     "San Valentín, en español, que salga el 12 de febrero de 2027. Orgánico, sin exclusividad, "
@@ -697,7 +731,8 @@ def test_three_questions_get_three_answers():
             {
                 "act": "question",
                 "question_quotes": THREE_QUESTIONS,
-                "question_topics": ["deal_terms", "other", "deal_terms"],
+                "question_topics": ["deal_terms", "other", "option_price"],
+                "option_quotes": [THREE_QUESTIONS[2]],
                 "open_questions": [THREE_QUESTIONS[1]],
             },
         ),

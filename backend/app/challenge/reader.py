@@ -51,7 +51,14 @@ Act = Literal[
 ]
 AcceptTarget = Literal["current_offer", "earlier_offer", "alternative", "unclear"]
 QuestionTopic = Literal[
-    "price", "offer_terms", "deal_terms", "rights_after_usage", "creator", "process", "other"
+    "price",
+    "offer_terms",
+    "option_price",
+    "deal_terms",
+    "rights_after_usage",
+    "creator",
+    "process",
+    "other",
 ]
 
 
@@ -592,6 +599,8 @@ class ModelReading(BaseModel):
     # (usage, paid ads, exclusivity, payment): code answers those from the quote, whatever the
     # wording or the typos ("oes that include usage?").
     offer_quotes: list[str] = Field(default_factory=list)
+    # Questions about the price of something the offer leaves out ("how much for a month of ads?").
+    option_quotes: list[str] = Field(default_factory=list)
     # Every question the model read in the message, whatever its topic.
     question_quotes: list[str] = Field(default_factory=list)
     # Questions about the creator, the process or anything else, in the brand's words: Claude may
@@ -793,6 +802,7 @@ def validate_read(
     reading.question_topics = [question.topic for question in asked]
     reading.price_quotes = [question.quote for question in asked if question.topic == "price"]
     reading.offer_quotes = [question.quote for question in asked if question.topic == "offer_terms"]
+    reading.option_quotes = [question.quote for question in asked if question.topic == "option_price"]
     reading.question_quotes = [question.quote for question in asked]
     reading.open_questions = [
         question.quote for question in asked if question.topic in {"creator", "process", "other"}
