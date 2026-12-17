@@ -80,6 +80,7 @@ OPTIONAL_KEYS = (
     "cancel_requested",
     "reschedule_after",
     "rejected_offer",
+    "creator_condition",
 )
 
 
@@ -268,6 +269,9 @@ class DealSheet(BaseModel):
     # conversation: it cannot be accepted or sent to the creator again, but a different price or
     # scope is negotiated as usual.
     rejected_offer: dict[str, Any] | None = None
+    # The proposal the creator answered with a request for the brand ("ask them to move it to
+    # mid-January"). Not rejected: the brand is expected to come back with the changed terms.
+    creator_condition: dict[str, Any] | None = None
 
     @model_validator(mode="before")
     @classmethod

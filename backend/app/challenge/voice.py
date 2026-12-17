@@ -971,11 +971,26 @@ class Voice:
             f"Gracias por la espera. {self.name} decidió no avanzar con esta propuesta, pero nos encantaría saber de ustedes para próximas campañas.",
         )
 
-    def creator_condition(self, condition: str) -> str:
-        """The creator answered with a condition and no price: their words, then the question."""
+    def creator_condition(self, condition) -> str:
+        """The creator answered with a request and no price: the request as a sentence, then the
+        question. Written in another language than the conversation, it is quoted as written."""
+        text = condition.text
+        if condition.language != ("es" if self.es else "en"):
+            said = self.pick(f"{self.name} asks: “{text}”.", f"{self.name} pide: “{text}”.")
+        elif condition.verb == "ask":
+            said = self.pick(f"{self.name} asks you to {text}.", f"{self.name} pide que {text}.")
+        else:
+            said = self.pick(f"{self.name} says {text}.", f"{self.name} dice que {text}.")
         return self.pick(
-            f"I checked with {self.name}. {self.name}'s answer: “{condition}”. Would that work for you?",
-            f"Lo consulté con {self.name}. Su respuesta: “{condition}”. ¿Les sirve así?",
+            f"I checked with {self.name}. {said} Would that work for you?",
+            f"Lo consulté con {self.name}. {said} ¿Les sirve así?",
+        )
+
+    def condition_needs_terms(self) -> str:
+        """The brand said yes to the creator's request without restating the terms it changes."""
+        return self.pick(
+            "Great. Send me the terms as you'd like them now, with the exact date, and I'll requote.",
+            "Genial. Pásenme los términos como quedarían, con la fecha exacta, y les recotizo.",
         )
 
     def creator_rejected_proposal(self, deliverables, amount=None) -> str:

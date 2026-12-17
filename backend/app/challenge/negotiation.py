@@ -399,6 +399,7 @@ def brand_sheet(sheet: dict | None) -> dict | None:
     view.pop("review_reasons", None)
     # The rejected proposal may hold a price the creator chose and the brand never saw.
     view.pop("rejected_offer", None)
+    view.pop("creator_condition", None)
     for key in ("quote", "scope_alternative"):
         if view.get(key):
             view[key] = brand_quote(view[key])
@@ -3981,6 +3982,40 @@ def public_amount(terms: dict, amount: str) -> str | None:
     return amount if brand is not None and Decimal(brand) == Decimal(amount) else None
 
 
+def same_proposal(outcome: dict, proposal: dict, policy: dict) -> bool:
+    """Whether the turn leaves the package of a proposal the creator already answered.
+
+    The proposal was quoted with the creator's defaults for what the brand left unsaid (payment,
+    usage, exclusivity): compare the package as it would be offered."""
+    terms = outcome["sheet"].get("terms") or {}
+    offered, _ = terms_for_offer(Terms.model_validate(terms), policy)
+    return package(offered.model_dump(mode="json")) == package(proposal.get("terms"))
+
+
+def conditioned_proposal_turn(source: str, prior: DealSheet, outcome: dict, policy: dict) -> dict | None:
+    """A turn after the creator's request that changes none of the terms it was about.
+
+    "Yes, that works for us!" agrees to "move it to mid-January" without saying which day. The
+    proposal as it stands is the one the creator would not take, so it is neither quoted nor sent
+    for review again: the brand is asked for the terms as they would be now. Once the brand
+    changes a term the request has been answered and the sheet forgets it.
+    """
+    proposal = prior.creator_condition
+    if not proposal:
+        return None
+    if prior.quote or not same_proposal(outcome, proposal, policy):
+        outcome["sheet"].pop("creator_condition", None)
+        return None
+    assent = outcome.get("accept") or is_short_assent(source) or first_match(CLOSING_WORDS, source)
+    if not (assent or outcome.get("candidate")):
+        return None
+    voice = Voice(policy, prior.reply_language or "en")
+    return result(prior, prior.status, voice.condition_needs_terms(), tier=prior.tier or 0) | {
+        "preserve_offer": True,
+        "fixed_reply": True,
+    }
+
+
 def retired_proposal_turn(source: str, prior: DealSheet, outcome: dict, policy: dict) -> dict | None:
     """A turn that only takes up the proposal the creator rejected.
 
@@ -3989,15 +4024,9 @@ def retired_proposal_turn(source: str, prior: DealSheet, outcome: dict, policy: 
     told it was declined and that other terms are welcome. Anything else is negotiated as usual.
     """
     rejected = prior.rejected_offer
-    if not rejected or prior.quote:
+    if not rejected or prior.quote or not same_proposal(outcome, rejected, policy):
         return None
-    terms = outcome["sheet"].get("terms") or {}
-    # The proposal was quoted with the creator's defaults for what the brand left unsaid
-    # (payment, usage, exclusivity): compare the package as it would be offered.
-    offered, _ = terms_for_offer(Terms.model_validate(terms), policy)
-    if package(offered.model_dump(mode="json")) != package(rejected.get("terms")):
-        return None
-    amount = terms.get("brand_amount")
+    amount = (outcome["sheet"].get("terms") or {}).get("brand_amount")
     if amount is not None and Decimal(amount) > Decimal(rejected["amount"]):
         return None
     assent = outcome.get("accept") or is_short_assent(source) or first_match(CLOSING_WORDS, source)
@@ -4065,6 +4094,8 @@ def negotiate(*args, **kwargs):
     outcome = clarify_equal_prices(source, prior, outcome, args[2])
     if retired := retired_proposal_turn(source, prior, outcome, args[2]):
         return retired
+    if conditioned := conditioned_proposal_turn(source, prior, outcome, args[2]):
+        return conditioned
     sheet = outcome["sheet"]
     sheet.pop("pending_conditions", None)
     if sheet.get("status") in {"withdrawn", "declined"}:

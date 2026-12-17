@@ -356,10 +356,16 @@ def test_a_condition_without_a_price_is_put_to_the_brand(conversation):
     reply = chat.instruct(
         "Ask them to move it to mid-January and keep it in Spanish, then I'm happy to do it."
     )
-    assert reply and "move it to mid-January and keep it in Spanish" in reply, reply
-    assert "Tomás's answer" in reply and reply.endswith("Would that work for you?")
+    assert reply == (
+        "I checked with Tomás. Tomás asks you to move it to mid-January and keep it in Spanish. "
+        "Would that work for you?"
+    ), reply
     assert not chat.waiting_for_creator
     assert chat.snapshot["deal"]["status"] == "clarifying"
+    # Not a rejection: a brand that says yes is asked for the terms, never told he passed.
+    answer = chat.say("Yes, that works for us!")
+    assert "passed" not in answer and "USD" not in answer and "exact date" in answer, answer
+    assert not chat.waiting_for_creator
 
 
 def test_a_note_that_names_a_limit_is_never_quoted_to_the_brand():
@@ -367,7 +373,89 @@ def test_a_note_that_names_a_limit_is_never_quoted_to_the_brand():
 
     assert creator_condition("Don't go below 1,400") is None
     assert creator_condition("Tell them my minimum is higher than that") is None
-    assert creator_condition("Pediles que lo pasen a marzo") == "lo pasen a marzo"
+    assert creator_condition("Pediles que lo pasen a marzo").text == "lo pasen a marzo"
+
+
+def test_only_the_request_is_relayed_never_the_creators_reason_or_stance():
+    """Audit: "…I don't do exclusives with competitors like Nike" and "then I'm happy to do it"
+    reached the brand inside a quote."""
+    from app.challenge.approval_policy import creator_condition
+
+    condition = creator_condition(
+        "Ask them to drop the exclusivity, because I don't do exclusives with competitors like Nike"
+    )
+    assert condition.text == "drop the exclusivity" and condition.verb == "ask"
+    condition = creator_condition(
+        "Ask them to move it to mid-January and keep it in Spanish, then I'm happy to do it."
+    )
+    assert condition.text == "move it to mid-January and keep it in Spanish"
+    condition = creator_condition("Can you ask them to move it to January? I'm away until then.")
+    assert condition.text == "move it to January"
+    spanish = creator_condition("Pediles que lo pasen a mediados de enero y en español, ahí lo hago.")
+    assert spanish.text == "lo pasen a mediados de enero y en español" and spanish.language == "es"
+    # Still in the creator's own voice after the cut: the creator is asked again instead.
+    assert creator_condition("Tell them I only do it if they move it to January") is None
+    assert creator_condition("Ask them to drop the exclusivity, I don't do exclusives") is None
+    assert creator_condition("Pediles que me manden el guion antes") is None
+
+
+def test_the_request_reads_as_a_sentence_in_the_conversations_language():
+    from app.challenge.approval_policy import creator_condition
+    from app.challenge.voice import Voice
+
+    tomas = PROFILES["tomas"] | {"id": "tomas"}
+    spanish = creator_condition("Pediles que lo pasen a mediados de enero y en español, ahí lo hago.")
+    assert Voice(tomas, "es").creator_condition(spanish) == (
+        "Lo consulté con Tomás. Tomás pide que lo pasen a mediados de enero y en español. "
+        "¿Les sirve así?"
+    )
+    said = creator_condition("Tell them that the date is too close to the holidays.")
+    assert "Tomás says the date is too close to the holidays." in Voice(tomas, "en").creator_condition(
+        said
+    )
+    # Written in Spanish for an English conversation: quoted as written, never spliced in.
+    assert "Tomás asks: “lo pasen a mediados de enero y en español”." in Voice(
+        tomas, "en"
+    ).creator_condition(spanish)
+
+
+ORBIT = (
+    "Hi Tomás, Orbit VPN here. We need two YouTube Shorts in English, going live "
+    "December 21, 2026 for our holiday promo. Organic, no exclusivity, net 30. Budget USD 1,500."
+)
+
+
+def after_a_creator_request(answer):
+    """The sheet as the approval store leaves it once the creator's request went to the brand."""
+    from datetime import UTC, datetime
+
+    from app.challenge import negotiation
+    from app.challenge.approvals import retired_proposal
+
+    now, tomas = datetime(2026, 12, 16, tzinfo=UTC), PROFILES["tomas"]
+    held = negotiation.negotiate(ORBIT, 1, tomas, now, language="en")
+    assert held["sheet"]["status"] == "awaiting_review"
+    candidate = negotiation.ScopedOffer.model_validate(held["candidate"])
+    sheet = retired_proposal(held["sheet"], candidate, None, conditioned=True)
+    assert "rejected_offer" not in sheet
+    return negotiation.negotiate(answer, 2, tomas, now, previous=sheet, language="en")
+
+
+def test_a_yes_to_the_creators_request_is_not_answered_as_a_rejection():
+    """Audit: "Yes, that works for us!" got "Tomás already passed on 2 YouTube Shorts"."""
+    outcome = after_a_creator_request("Yes, that works for us!")
+    assert "passed" not in outcome["reply"] and "USD" not in outcome["reply"]
+    assert "exact date" in outcome["reply"]
+    assert outcome["sheet"]["status"] == "clarifying" and not outcome.get("candidate")
+    assert outcome["sheet"]["creator_condition"]
+
+
+def test_the_changed_terms_answer_the_creators_request():
+    outcome = after_a_creator_request("Sure, January 15, 2027 in Spanish works.")
+    assert outcome["sheet"]["terms"]["publication_date"] == "2027-01-15"
+    assert outcome["sheet"]["terms"]["content_language"] == "es"
+    assert "creator_condition" not in outcome["sheet"]
+    assert "passed" not in outcome["reply"]
 
 
 # --- Every reply has a next step and answers what was asked (C2, C3, C6, C7) ---------------

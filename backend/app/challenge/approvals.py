@@ -32,13 +32,19 @@ from .voice import Voice
 
 
 def retired_proposal(
-    sheet: dict, candidate: ScopedOffer, current: dict | None, declined: bool = False
+    sheet: dict,
+    candidate: ScopedOffer,
+    current: dict | None,
+    declined: bool = False,
+    conditioned: bool = False,
 ) -> dict:
     """The sheet after the creator rejects one proposal: that proposal, not the conversation.
 
     The proposal is retired and cannot be accepted, and the brand may come back with other
     terms. Any condition the brand still holds stays on the sheet. ``declined``: the creator
-    turned down the product itself, so the request is over."""
+    turned down the product itself, so the request is over. ``conditioned``: the creator did
+    not reject it but asked the brand for a change first, so nothing is marked as rejected and
+    the sheet remembers which proposal the request is about."""
     conditions = (current or sheet).get("pending_conditions")
     retired = {
         key: value
@@ -48,8 +54,9 @@ def retired_proposal(
         "status": "declined" if declined else "clarifying",
         "quote": None,
         "valid_until": None,
-        "rejected_offer": {"terms": candidate.terms.model_dump(mode="json"), "amount": candidate.amount},
     }
+    proposal = {"terms": candidate.terms.model_dump(mode="json"), "amount": candidate.amount}
+    retired |= {"creator_condition" if conditioned else "rejected_offer": proposal}
     if conditions:
         retired["pending_conditions"] = conditions
     return retired
@@ -524,7 +531,9 @@ class ApprovalStore:
                     }
                 else:
                     current = await self.chats.previous_deal(connection, action["conversation_id"])
-                    sheet = retired_proposal(sheet, candidate, current, declined=final)
+                    sheet = retired_proposal(
+                        sheet, candidate, current, declined=final, conditioned=bool(condition)
+                    )
                 await self.chats.write_sheet(
                     connection, action, sheet, policy_fingerprint=creator_fingerprint(creator)
                 )
