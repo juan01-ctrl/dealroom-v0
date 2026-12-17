@@ -232,7 +232,54 @@ def test_a_read_that_times_out_is_tried_once_more():
 def test_two_failed_reads_leave_the_turn_to_the_grammar():
     reader = reader_that(TimeoutError(), TimeoutError())
     reading, _, returned = model_read(reader)
-    assert reading is None and returned == {"error": "TimeoutError", "attempts": 2}
+    assert reading is None and returned["error"] == "TimeoutError" and returned["attempts"] == 2
+    assert [attempt["error"] for attempt in returned["tries"]] == ["TimeoutError", "TimeoutError"]
+
+
+def refused(status, headers=None):
+    import httpx
+
+    request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    response = httpx.Response(status, headers=headers or {}, request=request)
+    return httpx.HTTPStatusError(str(status), request=request, response=response)
+
+
+READ = {"act": "other", "intent": "business", "language": "en"}
+
+
+def test_a_request_the_provider_rejects_is_not_sent_again():
+    """Audit: 400 and 401 were retried, though the same request fails the same way."""
+    for status in (400, 401, 403):
+        reader = reader_that(refused(status), READ)
+        reading, _, returned = model_read(reader)
+        assert reading is None and len(reader.calls) == 1, status
+        assert returned["tries"][0]["status"] == status and returned["attempts"] == 1
+
+
+def test_a_server_error_is_tried_again_and_both_attempts_are_logged():
+    reader = reader_that(refused(503), READ)
+    reading, _, returned = model_read(reader)
+    assert reading is not None and len(reader.calls) == 2 and "error" not in returned
+    (first,) = returned["tries"]
+    assert first["error"] == "HTTPStatusError" and first["status"] == 503 and "seconds" in first
+
+
+def test_a_rate_limit_waits_as_long_as_the_provider_asks(monkeypatch):
+    import asyncio
+
+    waited = []
+
+    async def sleep(seconds):
+        waited.append(seconds)
+
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    reader = reader_that(refused(429, {"retry-after": "2"}), READ)
+    reading, _, _ = model_read(reader)
+    assert reading is not None and waited == [2.0]
+    # A wait that does not fit in what is left of the turn ends the read instead.
+    reader = reader_that(refused(429, {"retry-after": "600"}), READ)
+    reading, _, returned = model_read(reader)
+    assert reading is None and len(reader.calls) == 1 and returned["tries"][0]["status"] == 429
 
 
 # --- A right added to items is not more items (C8) ---------------------------------------

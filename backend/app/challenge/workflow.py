@@ -227,6 +227,26 @@ def with_format_codes(raw: dict | None, rates: dict) -> dict | None:
     return raw | {"package": raw["package"] | {"items": mapped}}
 
 
+def retry_wait(error: Exception) -> float | None:
+    """Seconds to wait before reading again, or None when a second call cannot do better.
+
+    A timeout, a dropped connection and a server error are worth one more try at once. A rate
+    limit is worth it after the wait the provider asks for. A rejected request (400, 401, 403)
+    and an answer that is not the schema would fail the same way again.
+    """
+    if isinstance(error, TimeoutError | httpx.TransportError):
+        return 0.0
+    if not isinstance(error, httpx.HTTPStatusError):
+        return None
+    status = error.response.status_code
+    if status == 429:
+        try:
+            return max(0.0, float(error.response.headers.get("retry-after", 1)))
+        except ValueError:
+            return 1.0
+    return 0.0 if status >= 500 else None
+
+
 EVIDENCED_EARLIER = ("deliverables", "publication_date", "category", "content_language")
 
 
@@ -458,31 +478,46 @@ class TurnGraph:
         # seconds, so it gets a short timeout and a second try inside the same budget.
         limit = getattr(self.reader, "timeout_seconds", INFERENCE_TIMEOUT_SECONDS)
         attempts = getattr(self.reader, "attempts", 1)
-        raw = None
+        raw, tries = None, []
+
+        def gave_up(error: str) -> tuple:
+            failed = {"error": error, "attempts": len(tries), "tries": tries}
+            return None, perf_counter() - started, failed
+
         for attempt in range(1, attempts + 1):
             left = remaining - (perf_counter() - started)
             if left < 5:
-                return None, perf_counter() - started, {"error": "TimeoutError", "attempts": attempt - 1}
+                return gave_up("TimeoutError")
+            began = perf_counter()
             try:
                 async with asyncio.timeout(min(limit, left)):
                     raw = await self.reader(reader_context(state, policy, hint))
                 break
             except (TimeoutError, httpx.HTTPError, ValueError) as error:
+                status = getattr(getattr(error, "response", None), "status_code", None)
+                tries.append(
+                    {
+                        "error": type(error).__name__,
+                        "status": status,
+                        "seconds": round(perf_counter() - began, 2),
+                    }
+                )
                 logger.warning(
-                    "Model read for %s unavailable (%s, attempt %s of %s)",
+                    "Model read for %s unavailable (%s, status %s, attempt %s of %s)",
                     state.get("action_id"),
                     type(error).__name__,
+                    status,
                     attempt,
                     attempts,
                 )
-                if attempt == attempts:
-                    return (
-                        None,
-                        perf_counter() - started,
-                        {"error": type(error).__name__, "attempts": attempt},
-                    )
+                wait = retry_wait(error)
+                left = remaining - (perf_counter() - started)
+                if attempt == attempts or wait is None or wait > left - 5:
+                    return gave_up(type(error).__name__)
+                if wait:
+                    await asyncio.sleep(wait)
         reading = self.checked_read(state, policy, source_text, raw)
-        returned = {"raw": raw}
+        returned = {"raw": raw} | ({"tries": tries} if tries else {})
         if reading is not None and reading.open_questions:
             reading.answers, returned["answers"] = await self.tool_answers(
                 state, policy, reading.open_questions, started, turn_language(state, raw)
