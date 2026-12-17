@@ -37,7 +37,7 @@ def candidate():
             for attempt in range(1, 6)
         ],
         "human": {
-            lang: {field: 4.1 for field in ("relevance", "warmth", "brevity", "progress")}
+            lang: dict.fromkeys(("relevance", "warmth", "brevity", "progress"), 4.1)
             | {"reviewers": 2, "conversations": 50}
             for lang in ("en", "es")
         },
