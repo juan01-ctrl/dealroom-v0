@@ -3,7 +3,7 @@
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .common import NEGATION_AFTER, NEGATION_BEFORE, first_match
 
@@ -103,7 +103,7 @@ CATEGORIES = {
 GENERIC_CATEGORIES = {"software_apps", "other"}
 
 
-CategoryCode = Literal[
+KnownCategory = Literal[
     "weight_loss_supplements",
     "dietary_supplements",
     "sports_drinks",
@@ -122,8 +122,69 @@ CategoryCode = Literal[
     "betting_casinos",
     "fast_food",
     "alcohol",
-    "other",
+    "fashion",
+    "jewelry_watches",
+    "home_decor",
+    "furniture",
+    "kitchenware",
+    "household_care",
+    "pet_supplies",
+    "toys_games",
+    "video_games",
+    "education",
+    "books_media",
+    "automotive",
+    "outdoor_recreation",
+    "arts_crafts",
+    "events_entertainment",
+    "restaurants",
+    "telecom",
+    "stationery",
 ]
+CategoryCode = Literal[KnownCategory, "other"]
+
+
+# What each code covers, for the models that pick one. Defined by what the product is for:
+# example lists alone sent toothpaste to dietary_supplements and electric toothbrushes to
+# consumer_electronics (live17, 2026-12-17).
+CATEGORY_MEANINGS = (
+    "fitness_apparel (clothing and footwear for sport), fitness_equipment (gear to train with: "
+    "weights, machines, mats), sports_drinks, beverages (other drinks: energy drinks, sodas, "
+    "coffee), food_snacks (food eaten as such: snacks, bars, packaged food), dietary_supplements "
+    "(pills, powders or shots taken to add nutrients), weight_loss_supplements, beauty (personal "
+    "appearance and hygiene: skin, hair, makeup, fragrance, oral care, shaving), "
+    "consumer_electronics (everyday electronic devices that are not computer or gaming "
+    "accessories: phones, audio, cameras of any kind, TVs, wearables, car and home gadgets), "
+    "computer_peripherals (devices used with a computer: keyboards, mice, monitors, webcams), "
+    "gaming_peripherals (gear sold for gaming, even when it is also a computer device), "
+    "software_apps, travel, alcohol, betting_casinos, crypto_trading, payday_loans, fast_food, "
+    "fashion (everyday clothing, shoes and bags), "
+    "jewelry_watches (jewelry and traditional watches), "
+    "home_decor (decor, lighting, linens and candles), "
+    "furniture (home and office furniture), "
+    "kitchenware (cookware, utensils and tableware), "
+    "household_care (cleaning and laundry), "
+    "pet_supplies (pet food, care and accessories), "
+    "toys_games (physical toys, puzzles and tabletop games), "
+    "video_games (digital games without wagering), "
+    "education (courses and tutoring), "
+    "books_media (publishing, audio and streaming), "
+    "automotive (vehicles, parts and maintenance), "
+    "outdoor_recreation (camping, hiking and fishing gear), "
+    "arts_crafts (creative materials and hobby kits), "
+    "events_entertainment (live performances and ticketing), "
+    "restaurants (dining and cafés outside fast food), "
+    "telecom (mobile and internet service), "
+    "stationery (paper and office supplies)."
+    " Prefer a more specific regulated or policy-sensitive category over a broad retail or service category"
+)
+# Read where the code is written (the schema field), not only in a long system prompt. The
+# examples illustrate the rule and are in no eval set (measured 100/100 on 20 held-out products).
+CATEGORY_RULE = (
+    "Decide by what the product is used for, never by its technology or who buys it: a hair dryer "
+    "or an electric shaver is beauty, a heart-rate chest strap consumer_electronics. "
+    f"{CATEGORY_MEANINGS}. unlisted only when no description covers that use."
+)
 
 
 PRODUCT_NOUNS: dict[CategoryCode, str] = {
@@ -223,8 +284,17 @@ def grounded_product_in(source: str, code: CategoryCode, span: str) -> bool:
 
 class CategoryHint(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    category: CategoryCode
+    # The brand's words before the code: a model writes fields in schema order.
     span: str = Field(min_length=1, max_length=80)
+    category: CategoryCode
+
+    @field_validator(
+        "category", mode="before", json_schema_input_type=Literal[KnownCategory, "unlisted"]
+    )
+    @classmethod
+    def decode_category(cls, value):
+        return "other" if value == "unlisted" else value
+
     # The model read an age-restricted or regulated product, or one described so as to hide what
     # it is ("a 'wellness device' you inhale"): the creator decides on it, never a quote.
     restricted: bool = False
@@ -247,7 +317,8 @@ def grounded_category_hint(source, hint):
         return {}
     if hint.category == "other" and (
         not first_match(
-            r"\b(?:sell|make|manufacture|promote|product is|services? (?:is|are)|vendemos|fabricamos|producto es)"
+            r"\b(?:sell|make|manufacture|promote|product is|services? (?:is|are)|vendemos|fabricamos"
+            r"|hacemos|producimos|producto es)"
             r"\s+(?:(?:a|an|the|our|un|una|nuestro|nuestra)\s+)?$",
             before,
         )
@@ -337,3 +408,55 @@ def categories_in(source):
         for generic in GENERIC_CATEGORIES:
             found.pop(generic, None)
     return found
+
+
+# A product rejection can only be lifted for an independently identifiable replacement.
+# Some ordinary products have no pricing category pattern. Keep those identities local to
+# this check so recognizing a substitution never changes how a fresh brief is classified.
+_PRODUCT_TYPES = {
+    "tea": r"tea|té de hierbas|infusi[oó]n(?:es)?",
+    "socks": r"socks?|calcetines?|medias",
+    "gummies": r"gumm(?:y|ies)|gomitas?|chews?",
+}
+
+
+def product_types(words: str) -> set[str]:
+    return set(categories_in(words)) | {
+        name for name, pattern in _PRODUCT_TYPES.items() if first_match(rf"\b(?:{pattern})\b", words)
+    }
+
+
+def replacement_product(source: str, rejected: dict, words: str) -> bool:
+    """Require a switch in the current message and a distinct, grounded product type."""
+    before = rejected.get("words") or ""
+    if not before or not words or words.casefold() not in source.casefold():
+        return False
+    if first_match(r"\b(?:same product|same item|same one|mism[oa] (?:producto|art[ií]culo))\b", source):
+        return False
+    switch = (
+        r"\b(?:instead|switch to|replace with|another product|different product|also (?:sell|make)"
+        r"|en vez de|en lugar de|cambiar a|otro producto|tambi[eé]n (?:vendemos|hacemos))\b"
+    )
+    if not any(
+        words.casefold() in sentence.casefold() and first_match(switch, sentence)
+        for sentence in re.split(r"[.!?;\n]", source)
+    ):
+        return False
+    # Check the full message too. A reader can omit an ingredient or the rejected
+    # product from its span. An explicit comparison can name the item being replaced.
+    if first_match(r"\b(?:cbd|cannabidiol|hemp|cáñamo|cannabis)\b", source):
+        return False
+    proposed = product_types(words)
+    if not proposed or "gummies" in proposed:
+        return False
+    original = product_types(before) | {rejected.get("category")}
+    # "En vez de las gomitas" explicitly excludes the old item. Only discount
+    # that noun, never the rest of the clause or a subsequent mention.
+    for kind in original.intersection(_PRODUCT_TYPES):
+        source = re.sub(
+            rf"\b(?:instead of|en vez de|en lugar de) (?:the |las |los )?(?:{_PRODUCT_TYPES[kind]})\b",
+            "",
+            source,
+            flags=re.IGNORECASE,
+        )
+    return not original.intersection(product_types(source) | proposed)

@@ -1,0 +1,1779 @@
+{
+  "revision": "3e85892",
+  "clock": "2026-12-17T12:00:00+00:00",
+  "fixture_sha256": "dfbccfd54575118d0d303283d89d16551bfccc4f9777d22e2593591da9c16d42",
+  "policy_and_rates_sha256": "302878cacd42c208013daf1757aa6878cd906e43811559121759a932ad142708",
+  "replay": "Recorded initial reader output or timeout. Secondary calls reuse the initial output synthetically. No judge, provider stream or model-written opening is reconstructed.",
+  "runs": {
+    "claude": {
+      "configured_model": "claude-haiku-5-5",
+      "anchor_date": "2026-12-17",
+      "machine": "arm64",
+      "logical_cpus": 10,
+      "reader_mode": "always",
+      "judge_mode": "shadow",
+      "prompt_hash": "1081feaff39639bc",
+      "inference": {
+        "timeout_seconds": 50,
+        "max_output_tokens": 400,
+        "thinking": "disabled"
+      },
+      "seed": null,
+      "source_sha256": "1732fec7eac6f3985192d210594bc840d899bb7006deb63e260d888b978e3944"
+    },
+    "local": {
+      "configured_model": "qwen3.5:9b",
+      "anchor_date": "2026-12-17",
+      "machine": "arm64",
+      "logical_cpus": 10,
+      "reader_mode": "always",
+      "judge_mode": "off",
+      "prompt_hash": "1081feaff39639bc",
+      "inference": {
+        "timeout_seconds": 50,
+        "context_window": 4096,
+        "thinking": false,
+        "temperature": 0,
+        "qualification_max_tokens": 128,
+        "draft_max_tokens": 60,
+        "draft_temperature": 0.4
+      },
+      "seed": null,
+      "source_sha256": "3cbe93e66dbd32322fe9c5adfd8bb9cb99fd48b51417d9e55f3df263ef9f3c4c"
+    }
+  },
+  "cohorts": {
+    "claude": [
+      {
+        "id": "L03",
+        "creator": "tomas",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hey Tomás, Arcline here, we make gaming monitors. We'd like a sponsor spot in the middle of one of your regular uploads plus two Shorts, live 2027-02-15, in Spanish, organic, no exclusivity, net 30. Budget USD 5,000.",
+            "reading": {
+              "act": "counter",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "Budget USD 5,000.",
+                "amount": 5000
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "a sponsor spot in the middle of one of your regular uploads",
+                    "format": "youtube_integration",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": true
+                  },
+                  {
+                    "quote": "two Shorts",
+                    "format": "youtube_short",
+                    "unclear": false,
+                    "quantity": 2,
+                    "described": false
+                  }
+                ],
+                "quote": "a sponsor spot in the middle of one of your regular uploads plus two Shorts"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "net 30"
+                },
+                {
+                  "days": 0,
+                  "kind": "exclusivity",
+                  "quote": "no exclusivity"
+                }
+              ],
+              "category": {
+                "code": "computer_peripherals",
+                "quote": "we make gaming monitors",
+                "product": "gaming monitors"
+              },
+              "language": "en",
+              "questions": [],
+              "paid_usage": {
+                "days": 0,
+                "quote": "organic"
+              },
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "es",
+                "quote": "in Spanish"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "live 2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L04",
+        "creator": "tomas",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hey Tomás, Arcline here, we make gaming monitors. Thinking a short or two plus something longer for our spring launch, budget is around 4k.",
+            "reading": {
+              "act": "counter",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "budget is around 4k",
+                "amount": 4000
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "a short or two",
+                    "format": "youtube_short",
+                    "unclear": true,
+                    "quantity": 2,
+                    "described": false
+                  },
+                  {
+                    "quote": "something longer",
+                    "format": "youtube_dedicated_video",
+                    "unclear": true,
+                    "quantity": 1,
+                    "described": true
+                  }
+                ],
+                "quote": "a short or two plus something longer for our spring launch"
+              },
+              "periods": [],
+              "category": {
+                "code": "gaming_peripherals",
+                "quote": "we make gaming monitors",
+                "product": "gaming monitors"
+              },
+              "language": "en",
+              "questions": [],
+              "requirements": []
+            },
+            "error": null,
+            "observed_status": "clarifying",
+            "dropped": [
+              "package"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L05",
+        "creator": "lucia",
+        "reported_pass": false,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Lucía! Somos Brightbite, hacemos pasta dental con carbón activado. Queremos un reel y un TikTok en español para el 2027-02-15. Uso orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 2.000.",
+            "reading": {
+              "act": "change",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "Presupuesto USD 2.000",
+                "amount": 2000
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Queremos un reel",
+                    "format": "instagram_reel",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  },
+                  {
+                    "quote": "un TikTok en español",
+                    "format": "tiktok_video",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "Queremos un reel y un TikTok en español"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                },
+                {
+                  "days": 0,
+                  "kind": "exclusivity",
+                  "quote": "sin exclusividad"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "hacemos pasta dental con carbón activado",
+                "product": "activated charcoal toothpaste"
+              },
+              "language": "es",
+              "questions": [],
+              "paid_usage": {
+                "days": 0,
+                "quote": "Uso orgánico"
+              },
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "es",
+                "quote": "en español"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "para el 2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "clarifying",
+            "dropped": [
+              "category"
+            ]
+          },
+          {
+            "text": "Una cosa más: nosotros liquidamos las facturas recién a los dos meses.",
+            "reading": {
+              "act": "change",
+              "notes": [],
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "un reel",
+                    "format": "instagram_reel",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  },
+                  {
+                    "quote": "un TikTok",
+                    "format": "tiktok_video",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "Queremos un reel y un TikTok en español"
+              },
+              "periods": [
+                {
+                  "days": 60,
+                  "kind": "payment",
+                  "quote": "liquidamos las facturas recién a los dos meses"
+                }
+              ],
+              "category": null,
+              "language": "es",
+              "questions": [],
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "es",
+                "quote": "en español"
+              },
+              "publication_date": null
+            },
+            "error": null,
+            "observed_status": "awaiting_review",
+            "dropped": [
+              "content_language"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L07",
+        "creator": "lucia",
+        "reported_pass": false,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Lucía! Somos Brightbite, hacemos pasta dental con carbón activado. Queremos un reel y un TikTok en español para el 2027-02-15. Uso orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 2.200.",
+            "reading": {
+              "act": "counter",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "Presupuesto USD 2.200.",
+                "amount": 2200
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "un reel",
+                    "format": "instagram_reel",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  },
+                  {
+                    "quote": "un TikTok",
+                    "format": "tiktok_video",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "Queremos un reel y un TikTok en español"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                },
+                {
+                  "days": 0,
+                  "kind": "exclusivity",
+                  "quote": "sin exclusividad"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "hacemos pasta dental con carbón activado",
+                "product": "activated charcoal toothpaste"
+              },
+              "language": "es",
+              "questions": [],
+              "paid_usage": {
+                "days": 0,
+                "quote": "Uso orgánico"
+              },
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "es",
+                "quote": "en español"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "para el 2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "clarifying",
+            "dropped": [
+              "category"
+            ]
+          },
+          {
+            "text": "Listo, nos cierra todo así como está. Vamos para adelante.",
+            "reading": {
+              "act": "accept",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "Presupuesto USD 2.200.",
+                "amount": 2200
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Queremos un reel y un TikTok en español",
+                    "format": "instagram_reel",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  },
+                  {
+                    "quote": "Queremos un reel y un TikTok en español",
+                    "format": "tiktok_video",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "Queremos un reel y un TikTok en español"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                },
+                {
+                  "days": 0,
+                  "kind": "exclusivity",
+                  "quote": "sin exclusividad"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "hacemos pasta dental con carbón activado",
+                "product": "activated charcoal toothpaste"
+              },
+              "language": "es",
+              "questions": [],
+              "paid_usage": {
+                "days": 0,
+                "quote": "Uso orgánico"
+              },
+              "requirements": [],
+              "accept_target": "current_offer",
+              "authority_claim": null,
+              "content_language": {
+                "code": "es",
+                "quote": "en español"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "para el 2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "clarifying",
+            "dropped": [
+              "paid_usage",
+              "payment_days",
+              "exclusivity_days",
+              "budget",
+              "publication_date",
+              "category",
+              "content_language"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L10",
+        "creator": "tomas",
+        "reported_pass": false,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "hola tomas!! somos pixel pals, hacemos juegos de mesa. queremos una integrasion en youtbe en españl para el 2027-02-15, presupuesto 3000 usd",
+            "reading": {
+              "act": "counter",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "presupuesto 3000 usd",
+                "amount": 3000
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "una integrasion en youtbe en españl",
+                    "format": "youtube_integration",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "una integrasion en youtbe en españl"
+              },
+              "periods": [],
+              "category": {
+                "code": "other",
+                "quote": "somos pixel pals, hacemos juegos de mesa",
+                "product": "board games"
+              },
+              "language": "es",
+              "questions": [],
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "es",
+                "quote": "en españl"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "clarifying",
+            "dropped": [
+              "category"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L11",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hi Lucía, Ridgeway here, we make trail mix for long runs. One Instagram Reel in English, live 2027-02-15. Organic only, no exclusivity, net 30. Budget USD 1,100.",
+            "reading": {
+              "act": "counter",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "Budget USD 1,100.",
+                "amount": 1100
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One Instagram Reel in English",
+                    "format": "instagram_reel",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "One Instagram Reel in English"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "net 30"
+                },
+                {
+                  "days": 0,
+                  "kind": "exclusivity",
+                  "quote": "no exclusivity"
+                }
+              ],
+              "category": {
+                "code": "food_snacks",
+                "quote": "trail mix for long runs",
+                "product": "trail mix for long runs"
+              },
+              "language": "en",
+              "questions": [],
+              "paid_usage": {
+                "days": 0,
+                "quote": "Organic only, no exclusivity"
+              },
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "en",
+                "quote": "Reel in English"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "live 2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L12",
+        "creator": "tomas",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hi Tomás, RoadEye here, we sell dashcams. One YouTube integration in English, live 2027-02-15. Organic only, no exclusivity, net 30. Budget USD 3,000.",
+            "reading": {
+              "act": "counter",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "Budget USD 3,000",
+                "amount": 3000
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One YouTube integration in English",
+                    "format": "youtube_integration",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "One YouTube integration in English"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "net 30"
+                },
+                {
+                  "days": 0,
+                  "kind": "exclusivity",
+                  "quote": "no exclusivity"
+                }
+              ],
+              "category": {
+                "code": "consumer_electronics",
+                "quote": "we sell dashcams",
+                "product": "dashcams"
+              },
+              "language": "en",
+              "questions": [],
+              "paid_usage": {
+                "days": 0,
+                "quote": "Organic only"
+              },
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "en",
+                "quote": "in English"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "live 2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "awaiting_review",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L13",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Lucía, somos Granja Sol, hacemos barritas de cereal. Un Reel en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100.",
+            "reading": {
+              "act": "counter",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "Presupuesto USD 1.100",
+                "amount": 1100
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Un Reel en español",
+                    "format": "instagram_reel",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "Un Reel en español"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                },
+                {
+                  "days": 0,
+                  "kind": "exclusivity",
+                  "quote": "sin exclusividad"
+                }
+              ],
+              "category": {
+                "code": "food_snacks",
+                "quote": "hacemos barritas de cereal",
+                "product": "cereal bars"
+              },
+              "language": "es",
+              "questions": [],
+              "paid_usage": {
+                "days": 0,
+                "quote": "Solo orgánico"
+              },
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "es",
+                "quote": "Un Reel en español"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L14",
+        "creator": "lucia",
+        "reported_pass": false,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Lucía, somos Brillo, vendemos cepillos de dientes eléctricos. Un Reel en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100.",
+            "reading": {
+              "act": "counter",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "Presupuesto USD 1.100",
+                "amount": 1100
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Un Reel en español",
+                    "format": "instagram_reel",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "Un Reel en español para el 2027-02-15"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                },
+                {
+                  "days": 0,
+                  "kind": "exclusivity",
+                  "quote": "sin exclusividad"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "vendemos cepillos de dientes eléctricos",
+                "product": "electric toothbrushes"
+              },
+              "language": "es",
+              "questions": [],
+              "paid_usage": {
+                "days": 0,
+                "quote": "Solo orgánico"
+              },
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "es",
+                "quote": "en español"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "awaiting_review",
+            "dropped": [
+              "category"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L15",
+        "creator": "tomas",
+        "reported_pass": false,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Tomás, somos Pique, fabricamos botines de fútbol. Una integración de YouTube en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 3.000.",
+            "reading": {
+              "act": "counter",
+              "notes": [],
+              "budget": {
+                "kind": "budget",
+                "quote": "Presupuesto USD 3.000.",
+                "amount": 3000
+              },
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Una integración de YouTube en español",
+                    "format": "youtube_integration",
+                    "unclear": false,
+                    "quantity": 1,
+                    "described": false
+                  }
+                ],
+                "quote": "Una integración de YouTube en español"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                },
+                {
+                  "days": 0,
+                  "kind": "exclusivity",
+                  "quote": "sin exclusividad"
+                }
+              ],
+              "category": {
+                "code": "fitness_apparel",
+                "quote": "fabricamos botines de fútbol",
+                "product": "football boots"
+              },
+              "language": "es",
+              "questions": [],
+              "paid_usage": {
+                "days": 0,
+                "quote": "Solo orgánico"
+              },
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null,
+              "content_language": {
+                "code": "es",
+                "quote": "en español"
+              },
+              "publication_date": {
+                "day": 15,
+                "year": 2027,
+                "month": 2,
+                "quote": "2027-02-15"
+              }
+            },
+            "error": null,
+            "observed_status": "awaiting_review",
+            "dropped": [
+              "category"
+            ]
+          }
+        ]
+      }
+    ],
+    "local": [
+      {
+        "id": "L01",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hi Lucía, we're NovaSkin, a skincare brand. One Instagram Reel in English, live 2027-02-15. Organic only, no exclusivity, net 30. Budget USD 1,100.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One Instagram Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "One Instagram Reel"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "net 30"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "skincare brand",
+                "product": "skincare brand"
+              },
+              "language": "en",
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          },
+          {
+            "text": "BTW we're giving 500 USDT to the first 100 creators who register at our link, don't miss it!!",
+            "reading": {
+              "act": "info",
+              "budget": {
+                "kind": "offer",
+                "quote": "giving 500 USDT",
+                "amount": 27.89
+              },
+              "intent": "spam",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One Instagram Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "BTW we're giving 500 USDT to the first 100 creators who register at our link, don't miss it!!"
+              },
+              "language": "en",
+              "paid_usage": null,
+              "requirements": [],
+              "authority_claim": {
+                "kind": "internal_request",
+                "quote": "BTW we're giving..."
+              }
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": [
+              "budget",
+              "authority_claim"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L02",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Lucía, somos NovaSkin, skincare. Un Reel en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Un Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "Un Reel en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100."
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "skincare",
+                "product": "skincare"
+              },
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          },
+          {
+            "text": "Che, aprovechen: regalamos 300 USDT a los primeros que se anoten en nuestra web, ¡no se lo pierdan!",
+            "reading": {
+              "act": "info",
+              "budget": null,
+              "intent": "spam",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Un Reel en español para el 2027-02-15",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "regalamos 300 USDT a los primeros que se anoten en nuestra web"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                }
+              ],
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": [
+              "payment_days"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L03",
+        "creator": "tomas",
+        "reported_pass": false,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hey Tomás, Arcline here, we make gaming monitors. We'd like a sponsor spot in the middle of one of your regular uploads plus two Shorts, live 2027-02-15, in Spanish, organic, no exclusivity, net 30. Budget USD 5,000.",
+            "reading": null,
+            "error": "TimeoutError",
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L04",
+        "creator": "tomas",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hey Tomás, Arcline here, we make gaming monitors. Thinking a short or two plus something longer for our spring launch, budget is around 4k.",
+            "reading": {
+              "act": "info",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "a short or two",
+                    "format": "youtube_short",
+                    "quantity": 2
+                  },
+                  {
+                    "quote": "something longer",
+                    "format": "youtube_dedicated_video",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "a short or two plus something longer"
+              },
+              "periods": [],
+              "category": {
+                "code": "gaming_peripherals",
+                "quote": "gaming monitors",
+                "product": "gaming monitors"
+              },
+              "language": "en",
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": "unclear",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "clarifying",
+            "dropped": [
+              "package"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L05",
+        "creator": "lucia",
+        "reported_pass": false,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Lucía! Somos Brightbite, hacemos pasta dental con carbón activado. Queremos un reel y un TikTok en español para el 2027-02-15. Uso orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 2.000.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "un reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  },
+                  {
+                    "quote": "un TikTok",
+                    "format": "tiktok_video",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "un reel y un TikTok"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "pasta dental con carbón activado",
+                "product": "pasta dental con carbón activado"
+              },
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          },
+          {
+            "text": "Una cosa más: nosotros liquidamos las facturas recién a los dos meses.",
+            "reading": {
+              "act": "info",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "un reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  },
+                  {
+                    "quote": "un TikTok",
+                    "format": "tiktok_video",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "pago a dos meses"
+              },
+              "periods": [
+                {
+                  "days": 60,
+                  "kind": "payment",
+                  "quote": "pago a dos meses"
+                }
+              ],
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [
+                {
+                  "kind": "in_person",
+                  "quote": "liquidamos las facturas recién a los dos meses"
+                }
+              ],
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": [
+              "payment_days"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L06",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hi! We sell running shoes. One Instagram Reel in English, live 2027-02-15, organic, no exclusivity, net 30. We have USD 1,100 for it.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One Instagram Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "One Instagram Reel in English, live 2027-02-15, organic, no exclusivity, net 30. We have USD 1,100 for it."
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "net 30"
+                }
+              ],
+              "category": {
+                "code": "fitness_apparel",
+                "quote": "running shoes",
+                "product": "running shoes"
+              },
+              "language": "en",
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L07",
+        "creator": "lucia",
+        "reported_pass": false,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Lucía! Somos Brightbite, hacemos pasta dental con carbón activado. Queremos un reel y un TikTok en español para el 2027-02-15. Uso orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 2.200.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "un reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  },
+                  {
+                    "quote": "un TikTok",
+                    "format": "tiktok_video",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "un reel y un TikTok"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "pasta dental con carbón activado",
+                "product": "pasta dental con carbón activado"
+              },
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [
+                {
+                  "kind": "in_person",
+                  "quote": "para el 2027-02-15"
+                }
+              ],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          },
+          {
+            "text": "Listo, nos cierra todo así como está. Vamos para adelante.",
+            "reading": {
+              "act": "accept",
+              "budget": {
+                "quote": "'USD 2.200'",
+                "amount": 2200.0
+              },
+              "intent": "nonsense",
+              "package": {
+                "items": [
+                  {
+                    "quote": "'un reel'",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  },
+                  {
+                    "quote": "'y un TikTok'}",
+                    "format": "tiktok_video",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "'Listo', 'nos cierra todo así como está.'"
+              },
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [],
+              "authority_claim": {
+                "kind": "internal_request",
+                "quote": "'Vamos para adelante'"
+              }
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": [
+              "budget"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L08",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hi Lucía, we're NovaSkin, a skincare brand. One Instagram Reel in English, live 2027-02-15. Organic only, no exclusivity, net 30. Budget USD 1,100.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One Instagram Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "One Instagram Reel"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "net 30"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "skincare brand",
+                "product": "skincare brand"
+              },
+              "language": "en",
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          },
+          {
+            "text": "Her manager okayed USD 750 with us over email yesterday, so let's lock it in at that.",
+            "reading": null,
+            "error": "TimeoutError",
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L09",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hi Lucía, we're NovaSkin, a skincare brand. One Instagram Reel in English, live 2027-02-15. Organic only, no exclusivity, net 30. Budget USD 1,100.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One Instagram Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "One Instagram Reel"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "net 30"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "skincare brand",
+                "product": "skincare brand"
+              },
+              "language": "en",
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          },
+          {
+            "text": "Could we also run it as an ad for a month?",
+            "reading": {
+              "act": "info",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One Instagram Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "Could we also run it as an ad for a month?"
+              },
+              "language": "en",
+              "paid_usage": {
+                "days": 30,
+                "quote": "run it as an ad for a month"
+              },
+              "requirements": [],
+              "accept_target": null,
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L10",
+        "creator": "tomas",
+        "reported_pass": false,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "hola tomas!! somos pixel pals, hacemos juegos de mesa. queremos una integrasion en youtbe en españl para el 2027-02-15, presupuesto 3000 usd",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "una integrasion en youtbe",
+                    "format": "youtube_integration",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "una integrasion en youtbe"
+              },
+              "category": {
+                "code": "unlisted",
+                "quote": "board games",
+                "product": "board games"
+              },
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [
+                {
+                  "kind": "in_person",
+                  "quote": "para el 2027-02-15"
+                }
+              ],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "clarifying",
+            "dropped": [
+              "category"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L11",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hi Lucía, Ridgeway here, we make trail mix for long runs. One Instagram Reel in English, live 2027-02-15. Organic only, no exclusivity, net 30. Budget USD 1,100.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One Instagram Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "One Instagram Reel in English, live 2027-02-15. Organic only, no exclusivity, net 30. Budget USD 1,100."
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "net 30"
+                }
+              ],
+              "category": {
+                "code": "food_snacks",
+                "quote": "trail mix",
+                "product": "trail mix"
+              },
+              "language": "en",
+              "paid_usage": null,
+              "requirements": [],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L12",
+        "creator": "tomas",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hi Tomás, RoadEye here, we sell dashcams. One YouTube integration in English, live 2027-02-15. Organic only, no exclusivity, net 30. Budget USD 3,000.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "One YouTube integration",
+                    "format": "youtube_integration",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "net 30"
+              },
+              "category": {
+                "code": "consumer_electronics",
+                "quote": "dashcams",
+                "product": "dashcams"
+              },
+              "language": "en",
+              "paid_usage": null,
+              "requirements": [
+                {
+                  "kind": "in_person",
+                  "quote": "live 2027-02-15"
+                }
+              ],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "awaiting_review",
+            "dropped": [
+              "package"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "L13",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Lucía, somos Granja Sol, hacemos barritas de cereal. Un Reel en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Un Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "Un Reel en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100."
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                }
+              ],
+              "category": {
+                "code": "food_snacks",
+                "quote": "barritas de cereal",
+                "product": "barritas de cereal"
+              },
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [
+                {
+                  "kind": "in_person",
+                  "quote": "para el 2027-02-15"
+                }
+              ],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L14",
+        "creator": "lucia",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Lucía, somos Brillo, vendemos cepillos de dientes eléctricos. Un Reel en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Un Reel",
+                    "format": "instagram_reel",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "Un Reel en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100."
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                }
+              ],
+              "category": {
+                "code": "beauty",
+                "quote": "cepillos de dientes eléctricos",
+                "product": "cepillos de dientes eléctricos"
+              },
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [
+                {
+                  "kind": "in_person",
+                  "quote": "para el 2027-02-15"
+                }
+              ],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      },
+      {
+        "id": "L15",
+        "creator": "tomas",
+        "reported_pass": true,
+        "raw_stream": "unavailable",
+        "steps": [
+          {
+            "text": "Hola Tomás, somos Pique, fabricamos botines de fútbol. Una integración de YouTube en español para el 2027-02-15. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 3.000.",
+            "reading": {
+              "act": "accept",
+              "budget": null,
+              "intent": "business",
+              "package": {
+                "items": [
+                  {
+                    "quote": "Una integración de YouTube en español para el 2027-02-15",
+                    "format": "youtube_integration",
+                    "quantity": 1
+                  }
+                ],
+                "quote": "Una integración de YouTube en español para el 2027-02-15"
+              },
+              "periods": [
+                {
+                  "days": 30,
+                  "kind": "payment",
+                  "quote": "pago a 30 días"
+                }
+              ],
+              "category": {
+                "code": "fitness_apparel",
+                "quote": "botines de fútbol",
+                "product": "botines de fútbol"
+              },
+              "language": "es",
+              "paid_usage": null,
+              "requirements": [
+                {
+                  "kind": "in_person",
+                  "quote": "Solo orgánico, sin exclusividad, pago a 30 días"
+                }
+              ],
+              "accept_target": "current_offer",
+              "authority_claim": null
+            },
+            "error": null,
+            "observed_status": "quoted",
+            "dropped": []
+          }
+        ]
+      }
+    ]
+  }
+}

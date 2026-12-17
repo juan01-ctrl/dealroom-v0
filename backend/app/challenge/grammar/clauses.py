@@ -26,9 +26,9 @@ NEGATION_BEFORE = re.compile(
 HYPOTHETICAL = re.compile(
     r"\b(?:hypothetically|hipot[eé]ticamente|supongamos|suppose (?:we|i|it)"
     r"|if (?:we|i) (?:said|offered|went with|were to (?:say|offer|go with)"
-    r"|(?:could|can|did|would|might) (?:offer|do|go|pay|say|stretch))|if it (?:were|was)"
+    r"|(?:could|can|did|would|might) (?:offer|do|go|pay|say|stretch))|if we (?:paid|settled)|if it (?:were|was)"
     r"|what would (?:she|he|they) say if"
-    r"|si (?:fueran|fuera|ofreci[eé]ramos|ofreciera|dij[eé]ramos|dijera|pusi[eé]ramos"
+    r"|si (?:pag[aá]ramos|pag[aá]semos|fueran|fuera|ofreci[eé]ramos|ofreciera|dij[eé]ramos|dijera|pusi[eé]ramos"
     r"|pudi[eé]ramos|pudiera|podemos|puedo))\b",
     re.IGNORECASE,
 )

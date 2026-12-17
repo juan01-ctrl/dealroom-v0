@@ -181,6 +181,8 @@ class Conversation:
         if reading is not None:
 
             async def reader(_context):
+                if isinstance(reading, Exception):
+                    raise reading
                 return reading
 
             reader.mode = "always"

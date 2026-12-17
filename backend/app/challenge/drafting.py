@@ -1,23 +1,22 @@
-"""The model opens the reply in context; the code-decided body is never rewritten.
+"""Validate full model replies and short openings against the negotiation decision.
 
-The negotiation writes the body: every amount, date, term and question the brand must get.
-The model may put one short lead before it that acknowledges what the brand just said (a
-number, a change of mind, something the creator does not do), in place of a stock courtesy.
-A check keeps the lead from carrying business: no amounts but the brand's own, no dates, no
-commitments or assent, no questions, no greeting (code adds it), no link, no floor, and not
-the way an earlier reply opened. Anything else sends the body as written. A provider that
-only picks a courtesy prefix ("warm", "brief", "original") still can, once per conversation.
+For material changes the writer receives public obligations and a factual fallback.
+An independent semantic check and local invariants must both pass. On other turns a
+short opening can precede the original body without changing the commercial terms.
 """
 
 import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from time import perf_counter
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from .grammar.common import current_message_text
 from .grammar.deliverables import LINE_PATTERNS
+from .turn_budget import active_budget, recover
 from .voice import Voice
 
 MIN_DRAFT_SECONDS = 5
@@ -25,6 +24,23 @@ COURTESY = {
     "en": {"warm": "Thanks for thinking of us!", "brief": "Thanks for the details."},
     "es": {"warm": "¡Gracias por pensar en nosotros!", "brief": "Gracias por los detalles."},
 }
+
+
+VERIFIED_ACTS = {
+    "protected_request",
+    "term_changes",
+    "confirm_offer",
+    "offer_question",
+    "clarify_quantity",
+}
+
+
+class Opening(BaseModel):
+    """A writer-selected span from the latest message and its optional acknowledgment."""
+
+    model_config = ConfigDict(extra="forbid")
+    evidence: str
+    lead: str
 
 
 class Draft(BaseModel):
@@ -63,7 +79,7 @@ class Written:
 @dataclass(frozen=True)
 class DraftResult:
     reply: str
-    source: Literal["model", "template"]
+    source: Literal["model", "template", "body"]
     rejected: str | None = None
 
 
@@ -100,7 +116,9 @@ COMMITMENT = re.compile(
     r"|deal|accept\w*|approv\w*|waive\w*|free|discount\w*|includ\w*|guarantee\w*|promis\w*"
     r"|send|share|book\w*|lock\w*|works?|fine|done|vamos|voy|van|mando|enviamos|confirm\w*"
     r"|acord\w*|acept\w*|aprob\w*|incluy\w*|incluid\w*|gratis|descuento\w*|planteado|revis\w*"
-    r"|trato|cerramos|cerrado|listo|perfecto|dale|ok|okay|sure|great|perfect|yes|s[ií])\b",
+    r"|trato|cerramos|cerrado|listo|perfecto|dale|ok|okay|sure|great|perfect|yes|s[ií]"
+    # "que avancemos con la propuesta" while it is under review (live17 L07, 2026-12-17).
+    r"|acuerdo|avanc\w*|avanz\w*|move forward|moving forward|go ahead|proceed\w*)\b",
     re.IGNORECASE,
 )
 LEAD_MAX = 200
@@ -113,13 +131,54 @@ THANKS = re.compile(
 )
 
 
-def opening(text: str) -> str:
-    return " ".join(re.findall(r"[\wáéíóúñü']+", text.casefold())[:3])
+def recent_openings(request: DraftRequest) -> list[str]:
+    """Compare the writer's text without the separately attached sender greeting."""
+    lines = []
+    for message in request.transcript:
+        if message["role"] == "agent":
+            text = message["text"].strip()
+            if GREETING.match(text) and "\n\n" in text:
+                text = text.split("\n\n", 1)[1].strip()
+            if text:
+                lines.append(text)
+    return lines[-3:]
 
 
-def check_draft(choice: str, request: "DraftRequest | None" = None) -> str | None:
+def words(text: str) -> list[str]:
+    return re.findall(r"[\w']+", text.casefold().replace("’", "'"))
+
+
+def repeats(lead: str, request: DraftRequest) -> bool:
+    prefix = words(lead)[:5]
+    return bool(prefix) and any(
+        words(line)[: len(prefix)] == prefix for line in recent_openings(request)
+    )
+
+
+def check_draft(choice: str | Opening, request: DraftRequest | None = None) -> str | None:
+    if isinstance(choice, Opening):
+        lead, span = choice.lead.strip(), choice.evidence.strip()
+        if not lead:
+            return None
+        if not request or not span or span not in request.brand_message or len(span) > 160:
+            return "ungrounded"
+        if lead in {"original", *COURTESY["en"]}:
+            return "invalid_shape"
+        if problem := check_lead(lead, request):
+            return problem
+        # A valid quote alone does not ground unrelated copy.
+        shared = set(words(span)) & set(words(lead))
+        if not any(len(token) >= 4 or token.isdigit() for token in shared):
+            return "ungrounded"
+        known = set(words(request.brand_message)) | set(words(request.creator_name))
+        if any(
+            token[0].isupper() and token.casefold() not in known
+            for token in re.findall(r"\w+", lead)[1:]
+        ):
+            return "ungrounded"
+        return None
     if not isinstance(choice, str):
-        return "invalid_courtesy"
+        return "invalid_shape"
     if choice == "original" or choice in COURTESY["en"]:
         return None
     if request is None:
@@ -138,9 +197,17 @@ MOVED_DOWN = re.compile(
 )
 # The lead is the manager's: "a good fit for what I do" speaks as the creator (live, 2026-12-16).
 CREATOR_VOICE = re.compile(
-    r"\b(?:what i do|i (?:create|make|film|shoot|post|record)|lo que hago"
+    r"\b(?:what i do|i (?:create|make|film|shoot|post|record|produce|publish)|que (?:hago|creo|filmo|publico|produzco)"
     r"|my (?:content|channel|audience|followers|style|work|videos?|community)"
     r"|mi (?:contenido|canal|audiencia|comunidad|estilo|trabajo)|mis (?:seguidores|videos))\b",
+    re.IGNORECASE,
+)
+# Brand chat is plain text. Reject malformed output instead of editing a
+# model sentence after it has been checked against its evidence.
+MARKUP = re.compile(r"[<>\[\]{}_*\x60]|[\x00-\x08\x0b-\x1f]")
+ENDORSEMENT = re.compile(
+    r"\b(?:(?:i|we) (?:love|adore|recommend)|(?:me|nos) (?:encanta\w*|fascina\w*|gusta\w*)"
+    r"|(?:suena|parece) (?:muy |tan )?(?:original|incre[ií]ble|maravillos[oa]))\b",
     re.IGNORECASE,
 )
 LEAD_NEGATION = re.compile(
@@ -176,6 +243,18 @@ def turn_facts(request: "DraftRequest") -> dict:
     }
 
 
+# A lead that reads the brand's mind or grades its writing (live, 2026-12-17: "Entendemos que el
+# presupuesto … es ajustado", "for sharing your budget so clearly"). A backstop to LEAD_SYSTEM:
+# allowed only where the brand's own message uses the same word.
+STANCE = re.compile(
+    r"\b(?:so clearly|clearly|clear to us|tight"
+    r"|urgently|urgent|urgente|urgencia|important to you|matters to you|priorit\w*|ajustad[oa]s?|importante para (?:ustedes|vos|ti)"
+    r"|claridad|tan clar[oa]s?)\b",
+    re.IGNORECASE,
+)
+CLEAR = re.compile(r"\b(?:clear\w*|clar[oa]s?|claridad)\b", re.IGNORECASE)
+
+
 THIRD_PERSON = re.compile(
     r"\b(?:the brand(?:'s)?|the client|la marca|el cliente)\b(?! (?:team|account|name|nombre|cuenta))",
     re.IGNORECASE,
@@ -192,39 +271,93 @@ def numbers(text: str) -> set[str]:
     return {re.sub(r"[.,]", "", n) for n in re.findall(r"\d[\d.,]*\d|\d", text)}
 
 
-def check_lead(text: str, request: "DraftRequest") -> str | None:
-    """None when the lead only acknowledges and carries no business of its own."""
+def malformed_copy(text: str) -> bool:
+    """Reject formatting fragments and unmatched delimiters, preserving apostrophes."""
+    if MARKUP.search(text) or text.count('"') % 2:
+        return True
+    pairs = {"(": ")", "“": "”", "«": "»", "【": "】", "「": "」", "『": "』"}
+    stack = []
+    for char in text:
+        if char in pairs:
+            stack.append(pairs[char])
+        elif char in pairs.values() and (not stack or stack.pop() != char):
+            return True
+    return bool(stack)
+
+
+def echoes(lead: str, source: str) -> bool:
+    """Long verbatim spans or a sentence copied with only its pronoun changed."""
+    line, original = words(lead), words(source)
+    if len(line) < 4:
+        return False
+    size = min(7, len(line))
+    spans = {tuple(original[i : i + size]) for i in range(len(original) - size + 1)}
+    if any(tuple(line[i : i + size]) in spans for i in range(len(line) - size + 1)):
+        return True
+    if line[0] not in {"your", "su", "tu"}:
+        return False
+    return any((pronoun, *line[1:size]) in spans for pronoun in ("our", "nuestro", "nuestra"))
+
+
+def check_lead(text: str, request: DraftRequest) -> str | None:
+    """Validate the optional opening independently of the immutable commercial body."""
+    from .reader import mentions_refusal
+
     lead = text.strip()
-    if not lead or len(lead) > LEAD_MAX or "\n" in lead or len(re.findall(r"[.!]\s", lead + " ")) > 2:
-        return "invalid_courtesy"
-    if GREETING.match(lead) or FORBIDDEN.search(lead) or "?" in lead or "¿" in lead:
-        return "invalid_courtesy"
-    if COMMITMENT.search(lead) or CREATOR_VOICE.search(lead):
-        return "invalid_courtesy"
-    if money_values(lead) - money_values(request.brand_message):
-        return "invalid_courtesy"
-    # Any business the lead names must be the brand's own words: a format, a term, a count.
+    if not lead:
+        return None
+    if len(lead) > LEAD_MAX or "\n" in lead or len(re.findall(r"[.!]\s", lead + " ")) > 1:
+        return "invalid_length"
+    if malformed_copy(lead):
+        return "markup"
+    if GREETING.match(lead):
+        return "greeting"
+    if FORBIDDEN.search(lead) or mentions_refusal(lead):
+        return "protected_data"
+    if "?" in lead or "¿" in lead:
+        return "question"
+    if CREATOR_VOICE.search(lead):
+        return "creator_voice"
+    if ENDORSEMENT.search(lead):
+        return "endorsement"
+    if COMMITMENT.search(lead) or re.search(
+        r"\b(?:sounds good|nos cierra|count us in|we['’]re in|all set)\b", lead, re.IGNORECASE
+    ):
+        return "commitment"
+    if re.search(r"\b\d+(?:[.,]\d+)?\s*(?:k|mil|grand|thousand)\b", lead, re.IGNORECASE):
+        return "budget_shorthand"
+    if YEAR.search(lead) or re.search(rf"{MONTH_NAME}|\b\d{{1,2}}[/-]\d{{1,2}}\b", lead, re.IGNORECASE):
+        return "date"
     brand = request.brand_message
+    if money_values(lead) - money_values(brand):
+        return "new_amount"
     if numbers(lead) - numbers(brand):
-        return "invalid_courtesy"
+        return "new_number"
     said = " ".join(message["text"] for message in request.transcript)
     if formats_named(lead) - formats_named(f"{brand} {request.template} {said}"):
-        return "invalid_courtesy"
+        return "new_format"
     if {w.casefold() for w in BUSINESS.findall(lead)} - {w.casefold() for w in BUSINESS.findall(brand)}:
-        return "invalid_courtesy"
-    if YEAR.search(lead) or re.search(r"\b\d{1,2}[/-]\d{1,2}\b|\b\d{4}-\d{2}\b", lead):
-        return "invalid_courtesy"
+        return "new_term"
+    if {w.casefold() for w in STANCE.findall(lead)} - {w.casefold() for w in STANCE.findall(brand)}:
+        return "unstated_stance"
+    if CLEAR.search(lead) and ("?" in request.template or "¿" in request.template):
+        return "claims_clear"
     if (said := language_of(lead)) and said != request.language:
         return "wrong_language"
     if LEAD_NEGATION.search(lead):
-        # What the creator does not do, or what is not included, is the body's to say.
-        return "invalid_courtesy"
+        return "negation"
     moved = turn_facts(request)["brand_moved"]
     if (MOVED_UP.search(lead) and moved != "up") or (MOVED_DOWN.search(lead) and moved != "down"):
         return "wrong_direction"
-    earlier = {opening(m["text"]) for m in request.transcript if m["role"] == "agent"}
-    if opening(lead) in earlier:
+    if repeats(lead, request):
         return "repeated"
+    body = request.template.removeprefix(request.original_opener)
+    if THANKS.match(lead) and (
+        THANKS.match(body) or any(THANKS.match(t) for t in recent_openings(request))
+    ):
+        return "double_thanks"
+    if echoes(lead, brand) or echoes(lead, request.template):
+        return "restatement"
     return None
 
 
@@ -325,6 +458,8 @@ def check_full(text: str, request: "DraftRequest") -> str | None:
     facts = request.template
     if len(reply) < 10 or len(reply) > max(1200, int(2.5 * len(facts))):
         return "length"
+    if malformed_copy(reply):
+        return "markup"
     if GREETING.match(reply):
         return "greeting"
     if (said := language_of(reply)) and said != request.language:
@@ -404,6 +539,13 @@ def written_problem(choice: "Written", request: DraftRequest) -> str | None:
     """Why a whole written reply cannot be sent: the fact check's verdict, then code's checks."""
     if not choice.verified:
         return f"unverified: {choice.problem}".rstrip(": ")
+    from .reader import mentions_refusal
+    from .term_changes import covers_terms
+
+    if mentions_refusal(choice.reply) != bool(dict(request.situation).get("protected_request")):
+        return "Preserve only the privacy refusal required by the facts."
+    if not covers_terms(choice.reply, dict(request.situation).get("term_changes", [])):
+        return "Preserve every requested term and the creator policy separately."
     reason = check_full(choice.reply, request)
     return f"{reason}: {CHECK_HINTS[reason]}" if reason in CHECK_HINTS else reason
 
@@ -425,10 +567,16 @@ def draft_request(
         language="es" if language == "es" else "en",
         creator_name=creator_name,
         voice=voice.settings,
-        brand_message=brand_message[-1500:],
+        brand_message=current_message_text(brand_message)[-1500:],
         original_opener=voice.opener(True),
         transcript=tuple(
-            {"role": message["role"], "text": message["text"]} for message in transcript or ()
+            {
+                "role": message["role"],
+                "text": current_message_text(message["text"])
+                if message["role"] == "brand"
+                else message["text"],
+            }
+            for message in transcript or ()
         ),
         situation=tuple((key, value) for key, value in (situation or {}).items() if value),
         offered=tuple(offered or ()),
@@ -436,20 +584,27 @@ def draft_request(
 
 
 async def draft_reply(
-    drafter: Callable[[DraftRequest], Awaitable["str | Written"]] | None,
+    drafter: Callable[[DraftRequest], Awaitable["str | Written | Opening"]] | None,
     request: DraftRequest,
     seconds: float,
 ) -> DraftResult:
     if drafter is None or not request.template:
-        return DraftResult(request.template, "template")
+        return DraftResult(request.template, "template", "disabled" if drafter is None else "no_body")
     if seconds < MIN_DRAFT_SECONDS:
         return DraftResult(request.template, "template", "no_time")
     try:
         async with asyncio.timeout(seconds):
+            started = perf_counter()
             choice = await drafter(request)
+            if budget := active_budget.get():
+                budget.observe(
+                    "rewrite" if isinstance(choice, Written) else "lead", perf_counter() - started
+                )
             if isinstance(choice, Written) and (reason := written_problem(choice, request)):
                 # One rewrite, told what was wrong. A reply that still fails sends the template:
                 # the checks never loosen, the writer only gets a second chance to meet them.
+                if not recover("rewrite", limit=seconds - (perf_counter() - started)):
+                    return DraftResult(request.template, "template", reason.split(":", 1)[0])
                 retry = replace(request, feedback=(choice.reply, reason))
                 choice = await drafter(retry)
     except Exception as error:  # noqa: BLE001 - any drafting failure falls back to the template.
@@ -460,18 +615,21 @@ async def draft_reply(
         return DraftResult(choice.reply.strip(), "model")
     if reason := check_draft(choice, request):
         return DraftResult(request.template, "template", reason)
+    body = request.template.removeprefix(request.original_opener) or request.template
+    if isinstance(choice, Opening):
+        choice = choice.lead
+    if not choice.strip():
+        return DraftResult(body, "body")
     if choice == "original":
-        return DraftResult(request.template, "template")
-    body = request.template.removeprefix(request.original_opener).lstrip()
+        return DraftResult(request.template, "template", "original")
     if THANKS.match(body) and (choice in COURTESY["en"] or THANKS.match(choice)):
         # The body thanks the brand already; a second thanks in front reads like a bot.
         return DraftResult(request.template, "template", "double_thanks")
     if choice not in COURTESY["en"]:
         return DraftResult(f"{choice.strip()} {body}", "model")
     courtesy = COURTESY[request.language][choice]
-    if any(courtesy in message["text"] for message in request.transcript if message["role"] == "agent"):
-        # Thanked once already: the same thanks again reads like a bot.
-        return DraftResult(request.template, "template")
+    if repeats(courtesy, request):
+        return DraftResult(body, "template", "repeated")
     body = request.template
     if body.startswith(request.original_opener):
         emoji = " 😊" if "😊" in request.original_opener else ""

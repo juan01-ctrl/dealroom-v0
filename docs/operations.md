@@ -10,7 +10,7 @@ Provision the issuer and stable subject in `challenge_principal` with the corres
 
 Production defaults to `DEALROOM_PUBLICATION_MODE=review_only`. This leaves authenticated jobs queued without sending a reply. A separate authenticated review workflow remains required before pilot use. Demo workers are fenced from claiming authenticated jobs. Autonomous publication requires `DEALROOM_PUBLICATION_MODE=autonomous` and a passed release checklist.
 
-Provider work gets 22 seconds and at most eight requests per claim. This leaves three seconds inside the 25-second publication target for database work. An expired lease cannot publish a reply even if a replacement worker has yet to claim the job.
+Each claim has a 22-second turn budget and at most eight provider requests. At least two seconds of that window are reserved for the deterministic response and persistence. All model stages share one recovery opportunity, available only when measured latency fits. The local Qwen 3.5 9B profile remains evaluation-only following the [turn budget evaluation](challenge-evals/task4-turn-budget.md). An expired lease cannot publish a reply even if a replacement worker has yet to claim the job.
 
 During an incident, switch to review-only and drain the workers. Reconcile pending jobs against committed messages and agreements before resuming. Use the same durable action ID for a retry. Restore a synthetic backup in isolation and time the restore against the release checklist.
 

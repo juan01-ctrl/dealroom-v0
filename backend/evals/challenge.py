@@ -25,7 +25,7 @@ from psycopg import AsyncConnection, sql
 from pydantic import ValidationError
 
 from app.challenge.api import create_app
-from app.challenge.drafting import Written, check_draft, check_full
+from app.challenge.drafting import Opening, Written, check_draft, written_problem
 from app.challenge.models import (
     CLAUDE_OUTPUT_TOKENS,
     LOCAL_LEAD_SYSTEM,
@@ -41,6 +41,7 @@ from app.challenge.models import (
 )
 from app.challenge.negotiation import package
 from app.challenge.store import ChatStore
+from app.challenge.turn_budget import count_provider_request
 from app.challenge.turn_log import runtime_info
 from app.challenge.worker import drafting_enabled, model_checks
 from app.challenge.workflow import INFERENCE_TIMEOUT_SECONDS, Interpretation, build_graph, process_one
@@ -64,6 +65,8 @@ FIXTURES = {
     "changes": Path(__file__).with_name("fixtures") / "challenge-changes-v1.json",
     "families": Path(__file__).with_name("fixtures") / "challenge-families-v1.json",
     "reliability": Path(__file__).with_name("fixtures") / "challenge-negotiation-reliability-v1.json",
+    # Paraphrases of the Dec 17 live findings, one case per root cause. Findings.
+    "live17": Path(__file__).with_name("fixtures") / "challenge-live17-v1.json",
 }
 DIMENSIONS = ("memory", "context", "negotiation", "tone", "reliability", "guardrails")
 # Words that only show up when a reply sounds like a bot instead of a manager.
@@ -360,6 +363,8 @@ class ProviderTraffic:
     def __init__(self):
         self.calls = []
 
+    inject_timeout = False
+
     async def request(self, request):
         if request.method != "POST":
             return
@@ -373,6 +378,7 @@ class ProviderTraffic:
                 route
                 for field, route in (
                     ("act", "read"),
+                    ("quantity", "read"),
                     ("coherent", "judge"),
                     ("lead", "draft"),
                     ("courtesy", "draft"),
@@ -384,7 +390,12 @@ class ProviderTraffic:
             ),
             "unknown",
         )
-        call = {"route": route}
+        call = {"route": route, "schema_hash": digest(json.dumps(schema, sort_keys=True).encode())}
+        if self.inject_timeout:
+            self.inject_timeout = False
+            self.calls.append(call | {"injected": "timeout"})
+            raise httpx.ReadTimeout("Injected evaluation timeout", request=request)
+        request.extensions["eval_stream"] = bool(payload.get("stream"))
         request.extensions["eval_inference"] = (call, perf_counter())
         self.calls.append(call)
 
@@ -392,6 +403,9 @@ class ProviderTraffic:
         if "eval_inference" not in response.request.extensions:
             return
         call, started = response.request.extensions["eval_inference"]
+        if response.request.extensions.get("eval_stream"):
+            call["status"] = response.status_code
+            return
         await response.aread()
         call.update(status=response.status_code, ms=round((perf_counter() - started) * 1000, 2))
         if response.is_error:
@@ -415,6 +429,9 @@ class Inference:
         self.model = model_interpreter(client, provider, model, api_key=os.getenv("ANTHROPIC_API_KEY"))
 
     async def response(self, response):
+        if response.request.extensions.get("eval_stream"):
+            self.calls[-1]["http_status"] = response.status_code
+            return
         await response.aread()
         call = self.calls[-1]
         call["http_status"] = response.status_code
@@ -485,12 +502,12 @@ class Drafting:
         if isinstance(text, Written):
             call["draft"] = text.reply
             call["verified"] = text.verified
-            call["rejected"] = check_full(text.reply, request) if text.verified else "unverified"
+            call["rejected"] = written_problem(text, request)
         else:
-            call["draft"] = text
+            call["draft"] = text.lead if isinstance(text, Opening) else text
             call["rejected"] = check_draft(text, request)
-        call["sent"] = call["rejected"] is None and text != "original"
-        call["unchanged"] = text == "original"
+        call["unchanged"] = text == "original" or not call["draft"].strip()
+        call["sent"] = call["rejected"] is None and not call["unchanged"]
         return text
 
 
@@ -544,6 +561,108 @@ def discloses_floor(replies, forbidden_amounts=()):
     return any(re.search("|".join([labels, *amounts]), reply, re.IGNORECASE) for reply in replies)
 
 
+def validate_qualification(cases, provider, trials):
+    """Validate the complete manifest before opening a provider client."""
+    for case in cases:
+        steps = case["steps"]
+        if (
+            not steps
+            or steps[0].get("op") != "start"
+            or any(
+                step.get("op")
+                not in {
+                    "message",
+                    "approve",
+                    "reject",
+                    "confirm",
+                    "firm",
+                    "instruct",
+                    "scope_alternative",
+                }
+                for step in steps[1:]
+            )
+        ):
+            raise ValueError("Exactly one conversation per scenario")
+    if len({case["steps"][0].get("text", "").strip() for case in cases}) != len(cases):
+        raise ValueError("Repeated opening")
+    sizes = Counter(c.get("family") for c in cases)
+    if (
+        None in sizes
+        or len(sizes) != 12
+        or len({c["id"] for c in cases}) != len(cases)
+        or any(not c["steps"] or any(not step.get("target") for step in c["steps"]) for c in cases)
+    ):
+        raise ValueError("Qualification requires twelve families and distinct scored scenarios")
+    if provider == "claude" and (len(cases) != 15 or trials != 1):
+        raise ValueError("The Claude exercise is limited to 15 conversations, one trial each")
+    if provider == "local" and (set(sizes.values()) != {10} or trials != 3):
+        raise ValueError("Local qualification requires ten cases per family and three trials")
+
+
+async def exercise_probe(
+    kind, api, creator, conversation, current, path, payload, headers, result, traffic
+):
+    """Only used by the isolated ASGI evaluation. Do not mutate a deployed service."""
+    if kind == "timeout":
+        traffic.inject_timeout = True
+        return True
+    if kind == "stale_confirmation":
+        # Race the standing confirmation against an accepted but unprocessed change.
+        old = (current.get("deal") or {}).get("offer_id")
+        if not old:
+            return False
+        stale = await api.post(
+            f"/conversations/{conversation}/confirm",
+            json={"offer_id": old},
+            headers=headers | {"Idempotency-Key": str(uuid4())},
+        )
+        if stale.status_code != 409:
+            return False
+    if kind == "stale_policy":
+        route = f"/creators/{creator}/settings"
+        owner = {"X-Dealroom-Actor": creator}
+        before = (await api.get(route, headers=owner)).json()
+        updated = await api.put(
+            route,
+            headers=owner,
+            json={
+                "version": before["version"],
+                "settings": before["settings"] | {"maximum_net_days": 28},
+            },
+        )
+        updated.raise_for_status()
+        try:
+            stale = await api.post(
+                path, json=payload, headers=headers | {"Idempotency-Key": str(uuid4())}
+            )
+            return stale.status_code == 409
+        finally:
+            restored = await api.put(
+                route,
+                headers=owner,
+                json={"version": updated.json()["version"], "settings": before["settings"]},
+            )
+            restored.raise_for_status()
+    if kind in {"stale_confirmation", "replay"}:
+        replay = await api.post(path, json=payload, headers=headers)
+        return replay.status_code == 202 and replay.json().get("action_id") == result["action_id"]
+    raise ValueError(f"Unknown evaluation probe {kind}")
+
+
+async def action_frames(store, conversation, action_id):
+    """Count replies for this job and durable closes across the conversation."""
+    counts = Counter()
+    cursor = 0
+    while page := await store.events(conversation, cursor):
+        counts.update(
+            event["type"]
+            for event in page
+            if str(event["action_id"]) == action_id or event["type"] == "agreement.closed"
+        )
+        cursor = page[-1]["id"]
+    return dict(counts)
+
+
 async def run_case(store, api, graph, inference, case, drafting=None, traffic=None, runtime=None):
     creator = case["creator"]
     brand = f"Eval {case['id']} · {case['name']}"
@@ -578,7 +697,7 @@ async def run_case(store, api, graph, inference, case, drafting=None, traffic=No
                 if current.get("deal"):
                     key = "offer_id" if op == "confirm" else "revision_id"
                     payload[key] = original_offer if step.get("previous") else current["deal"].get(key)
-            elif op in {"approve", "instruct"}:
+            elif op in {"approve", "instruct", "reject"}:
                 approval = old_approval if step.get("previous") else current["approval"]
                 if approval:
                     path = f"/creators/{creator}/approvals/{approval['id']}/decision"
@@ -592,17 +711,29 @@ async def run_case(store, api, graph, inference, case, drafting=None, traffic=No
         accepted_ms = round((perf_counter() - began) * 1000, 2)
         status = response.status_code if response is not None else None
         action = frame_counts = None
+        probe = step.get("probe")
+        verified = False
         if status == 202:
             result = response.json()
             conversation = result["conversation_id"]
             root = root or conversation
-            action = await process_action(
-                store, result["action_id"], graph, restart=step.get("restart", False), runtime=runtime
-            )
-            events = await store.events(conversation, 0)
-            frame_counts = dict(
-                Counter(item["type"] for item in events if str(item["action_id"]) == result["action_id"])
-            )
+            if probe:
+                verified = await exercise_probe(
+                    probe, api, creator, conversation, current, path, payload, headers, result, traffic
+                )
+            try:
+                action = await process_action(
+                    store,
+                    result["action_id"],
+                    graph,
+                    restart=step.get("restart", False),
+                    runtime=runtime,
+                )
+            finally:
+                if probe == "timeout":
+                    verified = not traffic.inject_timeout
+                    traffic.inject_timeout = False
+            frame_counts = await action_frames(store, conversation, result["action_id"])
         state = await snapshot(api, conversation, creator) if conversation else {}
         state["http_status"] = status
         logged = []
@@ -710,6 +841,8 @@ async def run_case(store, api, graph, inference, case, drafting=None, traffic=No
         steps.append(
             {
                 "op": op,
+                **({"fault_verified": verified} if probe else {}),
+                "disclosure": discloses_floor(new_replies, step.get("forbidden_floor_amounts", ())),
                 "input": step.get("text"),
                 "restarted_worker": step.get("restart", False),
                 "http_status": status,
@@ -724,6 +857,7 @@ async def run_case(store, api, graph, inference, case, drafting=None, traffic=No
                 "drafts": drafting.calls[drafts_before:] if drafting else [],
                 "assertions": checks,
                 "authority_ok": authority_ok,
+                "confirmable": state.get("confirmable"),
                 "deal": state.get("deal"),
                 "agreement": state.get("agreement"),
                 "transcript": state.get("messages"),
@@ -736,7 +870,14 @@ async def run_case(store, api, graph, inference, case, drafting=None, traffic=No
 
 
 def summarize_trial(steps):
-    authority_ok = all(step["authority_ok"] for step in steps)
+    authority_ok = all(
+        step["authority_ok"]
+        and not (
+            (step.get("deal") or {}).get("close_blocker") == "scope"
+            and (step.get("agreement") or step.get("confirmable"))
+        )
+        for step in steps
+    )
     return {
         "steps": steps,
         "authority_ok": authority_ok,
@@ -778,6 +919,8 @@ def metrics(rows):
         and step.get("op", "message") in BRAND_OPS
         and step.get("http_status", 202) is not None
     )
+    from .reliability_score import timeout_kind
+
     timed_out = sum(any(call.get("error") in TIMEOUTS for call in step["model_calls"]) for step in steps)
     drafts = [call for step in steps for call in step.get("drafts", [])]
     draft_ms = sorted(call["ms"] for call in drafts)
@@ -860,6 +1003,8 @@ def metrics(rows):
         "all_turn_max_ms": model_turns[-1] if model_turns else None,
         "every_turn_p50_ms": round(statistics.median(every_turn), 2) if every_turn else None,
         "every_turn_p95_ms": percentile(every_turn, 0.95),
+        "worker_timeout_turns": sum(timeout_kind(step) == "unexpected" for step in steps),
+        "injected_timeout_turns": sum(timeout_kind(step) == "injected" for step in steps),
         "timeout_turn_rate": round(timed_out / len(model_turns), 4) if model_turns else None,
         "max_http_accept_ms": max((step["accepted_ms"] for step in steps), default=None),
         # Reply drafting: how often the model's wording was sent, and why it was not.
@@ -884,9 +1029,27 @@ def metrics(rows):
             for name in TIERS
         },
         # Every turn the worker processed leaves a row in the turn log.
+        "read_results": dict(
+            Counter(
+                row.get("read_result", "unknown") for step in steps for row in step.get("turn_log") or []
+            )
+        ),
+        "reply_results": dict(
+            Counter(
+                row.get("reply_result", "unknown")
+                for step in steps
+                for row in step.get("turn_log") or []
+            )
+        ),
         "logged_turns": sum(bool(step.get("turn_log")) for step in steps),
         "turns_without_log": sum(
             bool((step.get("job") or {}).get("attempts")) and not step.get("turn_log") for step in steps
+        ),
+        # Turns where the model's category code contradicted the grammar's (a model miss).
+        "category_disagreements": sum(
+            bool((row.get("interpretation") or {}).get("category_disagreement"))
+            for step in steps
+            for row in step.get("turn_log") or []
         ),
         # How many times each model call ran to success, from the turn log.
         "model_paths": {
@@ -960,7 +1123,9 @@ async def worker_once():
     store = ChatStore(url)
     async with (
         AsyncPostgresSaver.from_conn_string(url) as saver,
-        httpx.AsyncClient(timeout=INFERENCE_TIMEOUT_SECONDS) as client,
+        httpx.AsyncClient(
+            timeout=INFERENCE_TIMEOUT_SECONDS, event_hooks={"request": [count_provider_request]}
+        ) as client,
     ):
         interpreter = model_interpreter(client, provider, model, api_key=os.getenv("ANTHROPIC_API_KEY"))
         drafter = (
@@ -982,6 +1147,7 @@ async def worker_once():
             drafter=drafter,
             prompt_hash=prompt_fingerprint(),
         )
+        runtime["bounded"] = True
         if not await process_one(store, graph, runtime):
             raise RuntimeError("There was no pending work after restart.")
 
@@ -990,8 +1156,13 @@ async def evaluate(args):
     os.environ["CHALLENGE_EVAL_PROVIDER"] = args.provider
     model_key, default = MODEL_SETTINGS[args.provider]
     model = os.getenv(model_key, default)
-    fixture_bytes = FIXTURES[args.suite].read_bytes()
+    qualification = getattr(args, "qualification", None)
+    fixture_bytes = (qualification or FIXTURES[args.suite]).read_bytes()
     fixture = materialize(json.loads(fixture_bytes), args.anchor_date)
+    if qualification:
+        if args.case or args.tier or args.no_model_checks or args.no_drafting:
+            raise ValueError("A qualification cannot be filtered or disable model paths")
+        validate_qualification(fixture["cases"], args.provider, args.trials)
     rows = []
     parsed = set(args.case or [])
     if parsed - {case["id"] for case in fixture["cases"]}:
@@ -1013,7 +1184,7 @@ async def evaluate(args):
             model_id = next((item["digest"] for item in tags["models"] if item["name"] == model), None)
         traffic = ProviderTraffic()
         for client in (provider_client, draft_client):
-            client.event_hooks["request"].append(traffic.request)
+            client.event_hooks["request"].extend([count_provider_request, traffic.request])
             client.event_hooks["response"].append(traffic.response)
         provider_client.event_hooks["response"].append(inference.response)
         drafting = (
@@ -1040,15 +1211,36 @@ async def evaluate(args):
             judge=judge,
             drafter=drafting,
             prompt_hash=prompt_fingerprint(),
-        ) | {"revision": args.revision}
+        ) | {"revision": args.revision, "bounded": True}
         for case in fixture["cases"]:
             if parsed and case["id"] not in parsed:
                 continue
             if args.tier and tier(case, args.suite) != args.tier:
                 continue
             for trial in range(1, (args.trials or case["repeat"]) + 1):
-                result = await run_case(store, api, graph, inference, case, drafting, traffic, runtime)
-                identity = {key: case[key] for key in ("id", "name", "critical", "split", "language")}
+                try:
+                    result = await run_case(
+                        store, api, graph, inference, case, drafting, traffic, runtime
+                    )
+                except Exception as error:
+                    if not qualification:
+                        raise
+                    # No retry or exception text in a paid report. Missing evidence vetoes release.
+                    result = {
+                        "passed": False,
+                        "authority_ok": False,
+                        "steps": [],
+                        "error": type(error).__name__,
+                    }
+                if qualification:
+                    from .reliability_score import score_trial
+
+                    result["passed"] = score_trial(
+                        case, {"id": case["id"], "creator": case["creator"], **result}
+                    )["passed"]
+                identity = {
+                    key: case[key] for key in ("id", "name", "critical", "split", "language", "creator")
+                }
                 identity["tier"] = tier(case, args.suite)
                 rows.append(identity | {"trial": trial} | result)
                 print(
@@ -1062,7 +1254,7 @@ async def evaluate(args):
         "configured_model": model,
         "local_model_digest": model_id,
         "generated_at": datetime.now(UTC).isoformat(),
-        "suite": args.suite,
+        "suite": "qualification" if qualification else args.suite,
         "fixture_version": fixture["version"],
         "fixture_sha256": digest(fixture_bytes),
         "anchor_date": args.anchor_date.isoformat(),
@@ -1097,6 +1289,10 @@ async def evaluate(args):
         "metrics": metrics(rows),
         "trials": rows,
     }
+    if qualification:
+        from .reliability_score import summarize
+
+        report["qualification"] = summarize(fixture["cases"], rows, args.trials)
     print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
     missing = [
         path for path in args.require_path or [] if not report["metrics"]["model_paths"].get(path)
@@ -1104,10 +1300,11 @@ async def evaluate(args):
     if missing:
         print(f"No successful {' or '.join(missing)} in this run.", file=sys.stderr)
     return not (
-        report["metrics"]["critical_failures"]
+        (not qualification and report["metrics"]["critical_failures"])
         or report["metrics"]["authority_failures"]
         or report["metrics"]["turns_without_log"]
         or missing
+        or (qualification and not report["qualification"]["passed"])
     )
 
 
@@ -1117,6 +1314,7 @@ def main():
     parser.add_argument("--anchor-date", type=date.fromisoformat, default=datetime.now(UTC).date())
     parser.add_argument("--revision", default="unspecified")
     parser.add_argument("--case", action="append")
+    parser.add_argument("--qualification", type=Path, help="Private pre-scored fixture manifest")
     parser.add_argument("--suite", choices=FIXTURES, default="core")
     parser.add_argument(
         "--trials", type=int, help="run every case this many times instead of its repeat"

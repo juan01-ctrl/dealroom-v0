@@ -42,7 +42,7 @@ def test_only_localized_courtesy_can_be_added(language, courtesy, prefix):
 
 @pytest.mark.parametrize(
     ("behavior", "reason"),
-    [("error", "error:ConnectError"), ("slow", "error:TimeoutError"), ("bad", "invalid_courtesy")],
+    [("error", "error:ConnectError"), ("slow", "error:TimeoutError"), ("bad", "protected_data")],
 )
 def test_any_failure_sends_the_template(behavior, reason):
     import httpx
@@ -336,3 +336,76 @@ def test_a_long_judge_explanation_is_cut_not_a_reason_to_drop_the_verdict():
     )
     assert verdict.issue == "false_claim"
     assert len(verdict.explanation) == 300
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("Your budget of 4k makes sense.", "budget_shorthand"),
+        ("El presupuesto de 4 mil está bien.", "budget_shorthand"),
+        ("That sounds good to us.", "commitment"),
+        ("Nos cierra la propuesta.", "commitment"),
+        ("You need this launch urgently.", "unstated_stance"),
+        ("Thanks for the 19 videos.", "new_number"),
+        ("Thanks for your campaign for the summer festival in the city.", "restatement"),
+        ("Your budget is USD 800.", "restatement"),
+        ("The campaign is clear.", "claims_clear"),
+        ("Hi Malena!", "greeting"),
+        ("I can't share private contact details.", "protected_data"),
+        ("Could you clarify?", "question"),
+        ("Thanks for the March 12 brief.", "date"),
+    ],
+)
+def test_opening_rejection_has_a_specific_reason(text, reason):
+    from dataclasses import replace
+
+    from app.challenge.drafting import check_lead
+
+    req = replace(
+        request(), brand_message="Our budget is USD 800. A campaign for the summer festival in the city."
+    )
+    assert check_lead(text, req) == reason
+
+
+def test_last_three_openings_compare_five_words_after_sender_greeting():
+    from app.challenge.drafting import check_lead
+
+    line = "A spring launch for gaming monitors sounds exciting."
+    history = [{"role": "agent", "text": "Hi Lea,\n\nA spring launch for gaming hardware sounds fun."}]
+    history += [{"role": "agent", "text": text} for text in ("Understood.", "Noted.", "Thanks.")]
+    brand = "Our spring launch features gaming monitors."
+    assert check_lead(line, lead_request(brand, history[:3])) == "repeated"
+    assert check_lead(line, lead_request(brand, history)) is None
+    assert (
+        check_lead(
+            "A spring launch featuring monitors sounds exciting.", lead_request(brand, history[:1])
+        )
+        is None
+    )
+
+
+@pytest.mark.parametrize(
+    ("fields", "reason"),
+    [
+        ({"candidate": {"id": "pending"}}, "hold"),
+        ({"answered_topic": "usage"}, "direct_answer"),
+        ({"accept": True}, "assent"),
+        ({"sheet": {"status": "awaiting_review"}}, "hold"),
+    ],
+)
+def test_optional_opening_is_skipped_without_a_model_call(fields, reason):
+    from app.challenge.workflow import TurnGraph
+
+    async def write(_):
+        pytest.fail("unnecessary call")
+
+    state = {
+        "negotiation": {"sheet": {}, "reply": BODY, **fields},
+        "action_id": "a",
+        "creator_id": "lucia",
+        "transcript": HISTORY + [{"role": "brand", "text": "I'm Lena from Harbor & Pine."}],
+    }
+    result = asyncio.run(TurnGraph(None, drafter=write).draft(state))
+    assert result["negotiation"]["reply"] == BODY
+    assert result["draft"]["skipped"] == reason
+    assert not result["trace"]["model_calls"]

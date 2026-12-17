@@ -371,6 +371,7 @@ def test_low_budget_counter_explains_the_current_scope_without_private_rates():
     assert "950" not in outcome["reply"]
 
 
+@pytest.mark.usefixtures("first_counter_on")
 def test_paid_usage_trade_keeps_the_primary_quote_and_shortens_only_the_license():
     outcome = decide(
         BASE.replace("organic only", "61 days of worldwide paid usage") + " Our budget is USD 2000."
@@ -479,6 +480,7 @@ SHORT = BASE.replace("One Instagram Reel", "One YouTube Short")
 
 
 @pytest.mark.parametrize(("budget", "total"), [(800, "850.00"), (750, "900.00"), (690, "900.00")])
+@pytest.mark.usefixtures("first_counter_on")
 def test_first_short_quote_counters_only_close_budgets(budget, total):
     result = decide(f"{SHORT} Our budget is USD {budget}.", "tomas")
     sheet = result["sheet"]
@@ -499,6 +501,7 @@ def test_first_short_quote_counters_only_close_budgets(budget, total):
         assert not sheet.get("first_counter")
 
 
+@pytest.mark.usefixtures("first_counter_on")
 def test_first_reel_counter_uses_spanish_and_survives_scope_growth():
     brief = (
         "Somos una marca de ropa deportiva. Queremos un Reel en español el 18 de diciembre de 2026, "
@@ -521,6 +524,7 @@ def test_first_reel_counter_uses_spanish_and_survives_scope_growth():
         "Our budget is USD 800, provided that we get free rush delivery.",
     ],
 )
+@pytest.mark.usefixtures("first_counter_on")
 def test_first_counter_does_not_use_conditional_or_untrusted_budgets(budget):
     sheet = decide(f"{SHORT} {budget}", "tomas")["sheet"]
     assert not sheet.get("first_counter")
@@ -528,6 +532,7 @@ def test_first_counter_does_not_use_conditional_or_untrusted_budgets(budget):
         assert sheet["quote"]["total"] == "900.00"
 
 
+@pytest.mark.usefixtures("first_counter_on")
 def test_first_counter_waits_for_a_priceable_scope_and_skips_creator_approval():
     intro = SHORT.replace("on 2026-12-18, ", "")
     first = decide(f"{intro} Our budget is USD 800.", "tomas")["sheet"]
@@ -546,6 +551,7 @@ def test_first_counter_waits_for_a_priceable_scope_and_skips_creator_approval():
     assert not held["sheet"].get("first_counter")
 
 
+@pytest.mark.usefixtures("first_counter_on")
 def test_first_counter_uses_bundle_usage_and_exclusivity_in_the_gap():
     from test_challenge_pricing import PROFILES
 
@@ -562,7 +568,9 @@ def test_first_counter_uses_bundle_usage_and_exclusivity_in_the_gap():
     assert first_counter(terms, Decimal(4850), PROFILES["lucia"], "") == Decimal(5225)
 
 
-def test_plain_deal_closes_at_the_published_first_counter(approval_chat):
+def test_plain_deal_closes_at_the_published_quote(approval_chat):
+    """The worker runs in its own process, so ``first_counter_on`` cannot reach it: the default
+    opening quote (no first counter) is the published price a plain "Deal." closes at."""
     from datetime import UTC, datetime, timedelta
 
     from test_challenge_approval import run
@@ -572,11 +580,11 @@ def test_plain_deal_closes_at_the_published_first_counter(approval_chat):
     day = (datetime.now(UTC).date() + timedelta(days=60)).isoformat()
     source = SHORT.replace("2026-12-18", day) + " Our budget is USD 800."
     chat = open_offer(client, worker, creator="tomas", source=source)
-    assert snapshot(client, chat)["deal"]["quote"]["total"] == "850.00"
+    assert snapshot(client, chat)["deal"]["quote"]["total"] == "900.00"
     response = client.post(
         f"/conversations/{chat}/messages", json={"message": "Deal."}, headers=headers()
     )
     assert response.status_code == 202
     assert snapshot(client, chat)["pending_action_id"] == response.json()["action_id"]
     run(worker, INTERPRET)
-    assert snapshot(client, chat)["agreement"]["amount"] == "850.00"
+    assert snapshot(client, chat)["agreement"]["amount"] == "900.00"

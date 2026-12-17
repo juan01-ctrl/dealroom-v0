@@ -490,8 +490,9 @@ def test_higher_number_closes_only_after_reconfirmation(approval_chat):
         ("We can do 1.1k", "quoted", "1150.00", "1100.00"),
         ("How about 1,100?", "quoted", "1150.00", "1100.00"),
         ("Podemos pagar 1.500", "quoted", "1200.00", "1500.00"),
-        ("We could do $1.5k CAD", "clarifying", None, "1000.00"),
-        ("Can you do 1100 pesos?", "clarifying", None, "1000.00"),
+        # Another currency is asked about; the standing offer stays on the table.
+        ("We could do $1.5k CAD", "quoted", "1200.00", "1000.00"),
+        ("Can you do 1100 pesos?", "quoted", "1200.00", "1000.00"),
         ("$1.1k", "quoted", "1150.00", "1100.00"),
         ("Our budget is USD 1.15k", "quoted", "1150.00", "1150.00"),
         ("We can pay 1.1k USD", "quoted", "1150.00", "1100.00"),

@@ -179,3 +179,16 @@ def approval_chat():
 
         with TestClient(create_app(store)) as client:
             yield client, source, worker, url
+
+
+@pytest.fixture
+def first_counter_on(monkeypatch):
+    """A creator who meets a budget close to her rate in the first reply (``first_counter_gap``).
+
+    Off by default since the opening quote carries no discount; these tests cover the opt-in.
+    """
+    from decimal import Decimal
+
+    from app.challenge import negotiation
+
+    monkeypatch.setattr(negotiation, "FIRST_COUNTER_GAP", Decimal("0.15"))

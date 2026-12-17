@@ -95,6 +95,47 @@ def package_floor(sheet: dict, policy: dict) -> Decimal | None:
         return None
 
 
+def another_product_offered(source: str, previous: dict, sheet: dict) -> bool:
+    """Check the resulting sheet's evidence against the brand's current message."""
+    from .grammar.categories import replacement_product
+
+    rejected = previous.get("rejected_product")
+    evidence = (sheet.get("evidence") or {}).get("category")
+    if not rejected or not isinstance(evidence, dict):
+        return False
+    if not (sheet.get("terms") or {}).get("category"):
+        return False
+    return replacement_product(source, rejected, evidence.get("text") or "")
+
+
+def refusal_problem(source, transcript, outcome, reply):
+    from .grammar.common import current_message_text
+    from .reader import mentions_refusal, refusal_topic, request_span
+
+    evidence = outcome.get("refusal_evidence")
+    if evidence:
+        latest = next((m for m in reversed(transcript or []) if m["role"] == "brand"), {})
+        if not isinstance(evidence.get("message_id"), int) or not isinstance(evidence.get("text"), str):
+            return "invalid refusal evidence"
+        expected = request_span(
+            source,
+            latest.get("id", evidence["message_id"]),
+            evidence["text"],
+            outcome.get("disclosure_quote", ""),
+        )
+        if (
+            not expected
+            or expected.model_dump() != evidence
+            or outcome.get("accept")
+            or outcome.get("protected_request") != refusal_topic(expected.text)
+            or (latest and current_message_text(latest["text"]) != source)
+        ):
+            return "invalid source or simultaneous assent"
+    if bool(evidence) != mentions_refusal(reply):
+        return "privacy refusal does not match current request"
+    return None
+
+
 def check_turn(
     source: str,
     previous: dict | None,
@@ -102,6 +143,7 @@ def check_turn(
     policy: dict,
     *,
     last_reply: str | None = None,
+    transcript: list[dict] | None = None,
 ) -> list[dict]:
     """The invariants a turn breaks, as ``{"invariant": …, "detail": …}`` items.
 
@@ -121,11 +163,59 @@ def check_turn(
     def broken(invariant, detail):
         violations.append({"invariant": invariant, "detail": detail})
 
+    from .term_changes import covers_terms
+
+    if problem := refusal_problem(source, transcript, outcome, reply):
+        broken("I-REFUSAL", problem)
+    if not covers_terms(reply, outcome.get("reply_obligations", [])):
+        broken("I-TERMS", "reply lost a commercial change")
+    if sheet.get("pending_term_changes") and (
+        outcome.get("accept") or held or (quote and quote != previous.get("quote"))
+    ):
+        broken("I-TERMS", "unresolved terms cannot authorize an offer")
+    if previous.get("pending_term_changes") and outcome.get("accept"):
+        broken("I-TERMS", "resolving a change requires separate assent")
+    proof = outcome.get("category_proof")
+    if proof and transcript is not None and (quote or held or outcome.get("accept")):
+        from .reader import resolve_category
+
+        evidence = (sheet.get("evidence") or {}).get("category") or {}
+        origin = [m for m in transcript if m.get("id") == proof.get("source_id")]
+        verified = resolve_category(proof, origin)
+        if (
+            verified.verdict == "missing"
+            or verified.verdict != proof.get("verdict")
+            or verified.evidence != proof.get("evidence")
+            or verified.evidence != evidence.get("text")
+            or verified.source_id != evidence.get("message_id")
+        ):
+            broken("I-CATEGORY", "product evidence does not match its original brand message")
+
     # I-CATEGORY: a decline for the brand's category is final.
-    final_decline = previous.get("status") == "declined" and not previous.get("reschedule_after")
+    final_decline = (
+        previous.get("status") == "declined"
+        and not previous.get("reschedule_after")
+        and not another_product_offered(source, previous, sheet)
+    )
     moved = status != "declined" or quote or outcome.get("candidate") or outcome.get("accept")
     if final_decline and moved:
         broken("I-CATEGORY", f"a declined conversation moved to {status}")
+
+    if not previous and (quote or held) and not sheet.get("pending_requirements"):
+        from .reader import ModelReading
+        from .scope_coverage import assess_scope, needs_check
+
+        if needs_check(source, False):
+            evidence = ModelReading(item_evidence=outcome.get("item_evidence") or {})
+            coverage = assess_scope(source, evidence, sheet | {"source_id": 0}, "validated")
+            if coverage.uncovered:
+                broken("I-SCOPE", "a requested item is absent from the proposed package")
+    if sheet.get("scope_gap") and (
+        outcome.get("accept") or held or (quote and quote != previous.get("quote"))
+    ):
+        broken("I-SCOPE", "a partial package cannot authorize an offer")
+    if previous.get("scope_gap") and outcome.get("accept"):
+        broken("I-SCOPE", "resolving scope requires a separate confirmation")
 
     # I-FLOOR: no published total under the creator's floor without the creator's approval.
     # A quote the creator approved carries that approval: the same package at the approved

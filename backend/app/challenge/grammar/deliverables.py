@@ -4,6 +4,7 @@ import re
 
 from .common import NEGATION_BEFORE, first_match
 from .coverage import unconsumed
+from .numbers import spoken_numbers
 
 DELIVERABLES = {
     "instagram_reel": "Instagram Reel",
@@ -65,6 +66,7 @@ QUANTITY = {
     "a": 1,
     "an": 1,
     "one": 1,
+    "uno": 1,
     "un": 1,
     "una": 1,
     "another": 1,
@@ -141,7 +143,7 @@ _AMBIGUOUS_COUNT = (
 )
 _ALTERNATIVE = re.compile(r"\s*,?\s*(?:or(?:\s+(?:even|else))?|o(?:\s+bien)?|/)\s*", re.IGNORECASE)
 _TRAILING_ALTERNATIVE_COUNT = re.compile(
-    rf"\s*,?\s*(?:or|o|/)\s*(?P<count>{QUANTITY_PATTERN})(?=\s*(?:$|[.!?;,]))",
+    rf"\s*,?\s*(?:or|o|/)\s*(?P<count>{QUANTITY_PATTERN})(?=\s*(?:$|[.!?;,]|(?:in|on|for|en|el|para)\b))",
     re.IGNORECASE,
 )
 _BARE_STORIES = re.compile(r"(?:stor(?:ies|ys)|historias?)", re.IGNORECASE)
@@ -215,7 +217,7 @@ def unread_items(source: str) -> list[str]:
     return unread
 
 
-def detect_deliverables(source, *, shorthand=False):
+def detect_deliverables(source, *, shorthand=False, ambiguous_formats: set[str] | None = None):
     matches = []
     for code in MATCH_ORDER:
         pattern = LINE_PATTERNS[code]
@@ -327,6 +329,8 @@ def detect_deliverables(source, *, shorthand=False):
     spans = [match.span() for _, match in matches]
     for token in unconsumed(source, spans, _TRAILING_ALTERNATIVE_COUNT):
         if any(token.start() >= end and not source[end : token.start()].strip() for _, end in spans):
+            if ambiguous_formats is not None:
+                ambiguous_formats.update(code for code, _ in matches)
             return [], source
 
     quantities = {}
@@ -338,6 +342,8 @@ def detect_deliverables(source, *, shorthand=False):
         if (first_match(_AMBIGUOUS_COUNT, before) and not compound) or _ALTERNATIVE.fullmatch(
             source[end : match.start()]
         ):
+            if ambiguous_formats is not None:
+                ambiguous_formats.update(line for line, _ in matches)
             return [], source
         end = match.end()
         token = (match["quantity"] or "one").casefold()
@@ -358,3 +364,23 @@ def detect_deliverables(source, *, shorthand=False):
     if len(matches) == 1:
         return lines, matches[0][1].group(0)
     return lines, source if matches else ""
+
+
+def alternative_formats(source: str) -> set[str]:
+    """Do not let a partial model span resolve an explicit choice in the source."""
+    choices: set[str] = set()
+    detect_deliverables(source, ambiguous_formats=choices)
+    return choices
+
+
+def count_answer(text: str) -> int | None:
+    """Corroborate a model-selected count when the format was established earlier."""
+    words = spoken_numbers(text.casefold().strip(" .!")).split()
+    numbers = [word for word in words if word.isdecimal()]
+    if (
+        len(numbers) != 1
+        or len(numbers[0]) > 2
+        or set(words) - {numbers[0], "only", "just", "solo", "sólo", "solamente"}
+    ):
+        return None
+    return int(numbers[0])

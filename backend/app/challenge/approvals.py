@@ -28,6 +28,7 @@ from .negotiation import (
     scoped_guidance,
 )
 from .sender import greet_sender
+from .term_changes import covers_terms
 from .voice import Voice
 
 
@@ -57,6 +58,13 @@ def retired_proposal(
     }
     proposal = {"terms": candidate.terms.model_dump(mode="json"), "amount": candidate.amount}
     retired |= {"creator_condition" if conditioned else "rejected_offer": proposal}
+    if declined:
+        # The product is what the creator passed on: another one is still welcome here.
+        evidence = ((current or sheet).get("evidence") or {}).get("category") or {}
+        retired["rejected_product"] = {
+            "category": candidate.terms.category,
+            "words": evidence.get("text") if isinstance(evidence, dict) else None,
+        }
     if conditions:
         retired["pending_conditions"] = conditions
     return retired
@@ -71,7 +79,9 @@ def product_rejected(reasons) -> bool:
 
 def rejection_reply(told: Voice, candidate, final: bool = False) -> str:
     """What the brand hears when the creator rejects: which proposal, never a reason."""
-    if final or not isinstance(candidate, ScopedOffer):
+    if final:
+        return told.creator_passed_on_product()
+    if not isinstance(candidate, ScopedOffer):
         return told.creator_passed()
     amount = public_amount(candidate.terms.model_dump(mode="json"), candidate.amount)
     return told.creator_rejected_proposal(candidate.terms.deliverables, amount)
@@ -321,6 +331,9 @@ class ApprovalStore:
                     if conditions:
                         holding += " " + voice.awaiting_clearance([item["kind"] for item in conditions])
                     holding = greet_sender(holding, source["text"], offer_language(state))
+                    obligations = (state.get("negotiation") or {}).get("reply_obligations", [])
+                    if not covers_terms(holding, obligations):
+                        raise ValueError("Incomplete commercial terms in review message")
                 await self.chats.write_reply(connection, action, holding, kind="holding")
             else:
                 await self.chats.record_frame(

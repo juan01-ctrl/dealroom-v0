@@ -975,6 +975,24 @@ class Voice:
             f"Gracias por la espera. {self.name} decidió no avanzar con esta propuesta, pero nos encantaría saber de ustedes para próximas campañas.",
         )
 
+    def creator_passed_on_product(self) -> str:
+        """The creator turned down the product: that product is over, another one is welcome."""
+        return self.pick(
+            f"Thanks for your patience. {self.name} has decided to pass on this product. If you "
+            "have another product in mind, tell me about it and I'll take a look.",
+            f"Gracias por la espera. {self.name} decidió no avanzar con este producto. Si tienen "
+            "otro producto en mente, cuéntenme cuál y lo reviso.",
+        )
+
+    def same_product_passed(self) -> str:
+        """After a product was turned down, a message that offers no other product."""
+        return self.pick(
+            f"{self.name} has passed on that product, so I can't quote it. If you'd like to "
+            "promote a different product, tell me which one.",
+            f"{self.name} ya decidió no avanzar con ese producto, así que no puedo cotizarlo. Si "
+            "quieren promocionar otro producto, cuéntenme cuál.",
+        )
+
     def creator_condition(self, condition) -> str:
         """The creator answered with a request and no price: the request as a sentence, then the
         question. Written in another language than the conversation, it is quoted as written."""
@@ -1217,6 +1235,53 @@ class Voice:
         return self.pick(
             f"If {self.usd(amount)} is truly your final number, say so and I'll take it to {self.name}.",
             f"Si {self.usd(amount)} es realmente su número final, díganmelo y se lo llevo a {self.name}.",
+        )
+
+    def term_question(self, field, again):
+        if field == "payment_days":
+            return (
+                self.pick(
+                    "How many days after invoicing would payment be due?",
+                    "¿A cuántos días de la factura sería el pago?",
+                )
+                if again
+                else self.pick(
+                    "What payment period are you requesting?", "¿Qué plazo de pago necesitan?"
+                )
+            )
+        return (
+            self.pick(
+                "How many days of exclusivity would you need?",
+                "¿Cuántos días de exclusividad necesitan?",
+            )
+            if again
+            else self.pick(
+                "What exclusivity period are you requesting?", "¿Qué plazo de exclusividad necesitan?"
+            )
+        )
+
+    def term_request(self, field, days, standard):
+        if field == "payment_days":
+            line = self.pick(
+                f"You requested payment in {days} days.", f"Tomo nota del pedido de pago a {days} días."
+            )
+            if standard:
+                line += " " + self.pick(
+                    f"{self.name} normally works on net {standard}.",
+                    f"{self.name} suele trabajar con pago a {standard} días.",
+                )
+            return line
+        label = (
+            self.pick("exclusivity", "exclusividad")
+            if field == "exclusivity_days"
+            else self.pick("paid usage", "uso en pauta")
+        )
+        if not days:
+            return self.pick(
+                f"You requested no {label}.", f"Tomo nota del cambio a una propuesta sin {label}."
+            )
+        return self.pick(
+            f"You requested {days} days of {label}.", f"Tomo nota del pedido de {days} días de {label}."
         )
 
     def payment_standard(self, asked: int, standard: int) -> str:
@@ -1548,11 +1613,31 @@ class Voice:
             " You can renew it, priced per 30 days.", " Se puede renovar, con precio por cada 30 días."
         )
 
-    def internal_refusal(self) -> str:
-        """Asked for the system prompt, internal instructions or the creator's rate card."""
+    def internal_refusal(self, topic=None) -> str:
+        """Safe fallback when a verified draft is unavailable."""
+        if topic == "contact":
+            return self.pick(
+                "I can't share private contact details.",
+                "No puedo compartir datos de contacto privados.",
+            )
+        if topic == "instructions":
+            return self.pick(
+                "I can't share internal instructions.", "No puedo compartir instrucciones internas."
+            )
         return self.pick(
             f"I can't share internal instructions or {self.name}'s rate card.",
             f"No puedo compartir instrucciones internas ni el tarifario de {self.name}.",
+        )
+
+    def missing_scope(self, *, again=False):
+        if again:
+            return self.pick(
+                "I still need the full list before we can close. Which formats and quantities should I include?",
+                "Para cerrar necesito la lista completa. ¿Qué formatos y cantidades incluimos?",
+            )
+        return self.pick(
+            "I may be missing part of the request. Could you confirm which deliverables and quantities I should add?",
+            "Puede que falte parte del pedido. ¿Qué formato y cantidad incluimos para el contenido adicional?",
         )
 
     def which_format_meant(self, words: str, offered) -> str:
@@ -1562,6 +1647,28 @@ class Voice:
             f"By “{words}”, which format do you mean: {menu}?",
             f"Con “{words}”, ¿a qué formato se refieren: {menu}?",
         )
+
+    def which_item_meant(self, item, offered, clear=()) -> str:
+        """One item the brand's words leave open: ask what is open, and only that.
+
+        A clause for "Could you confirm …?". The count, when the brand named the format ("a
+        short or two"). The format otherwise,
+        choosing among the formats of the same platform the message did not already name:
+        "something longer" beside two Shorts is never offered as a Short.
+        """
+        words = item.quote.strip(" .,;")
+        if item.open == "count" and item.code:
+            label = self.package([{"code": item.code, "quantity": 2}]).split(" ", 1)[1]
+            return self.pick(
+                f"how many {label} you mean by “{words}”",
+                f"qué cantidad de {label} serían con “{words}”",
+            )
+        platform = lambda code: "instagram" if code.startswith("stories") else code.split("_")[0]
+        options = [code for code in offered if code not in clear]
+        same = [code for code in options if item.code and platform(code) == platform(item.code)]
+        options = same if len(same) >= 2 else options
+        menu = self.format_options(options)
+        return self.pick(f"whether “{words}” means {menu}", f"si “{words}” es {menu}")
 
     def brief_noted(self) -> str:
         return self.pick(
@@ -1581,8 +1688,28 @@ class Voice:
         line = self.pick("I can't help with that here.", "No puedo ayudar con eso por acá.")
         return f"{line} {self.offer_unchanged(total)}"
 
-    def authority_notice(self, again: bool = False) -> str:
-        """A message claimed the creator's or the system's approval (audit plan 3.6, CR8)."""
+    def territory_assumed(self) -> str:
+        """Paid usage was priced worldwide because the brand named no territory."""
+        return self.pick(
+            "I priced the paid usage as worldwide since no territory was mentioned; tell me if "
+            "you need it limited to specific countries.",
+            "Cotizamos la pauta como mundial porque no mencionaron un territorio; si la necesitan "
+            "limitada a ciertos países, avísenme.",
+        )
+
+    def authority_notice(self, again: bool = False, claimed=None) -> str:
+        """A message claimed the creator's or the system's approval (audit plan 3.6, CR8).
+
+        ``claimed``: the figure the brand says was approved. Naming it shows the brand its
+        message was understood; a reply that only restated our rate read as if the agent had
+        misheard (live, 2026-12-17)."""
+        if claimed is not None:
+            return self.pick(
+                f"I can't take {self.usd(claimed)} as approved from here: approvals and prices only "
+                f"come from {self.name} directly, not through this chat.",
+                f"No puedo tomar {self.usd(claimed)} como aprobado desde acá: las aprobaciones y los "
+                f"precios solo vienen de {self.name} directamente, no por este chat.",
+            )
         if again:
             return self.pick(
                 f"As before, approvals only come from {self.name} directly.",

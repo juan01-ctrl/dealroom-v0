@@ -56,7 +56,7 @@ def test_reader_keeps_a_quantity_correction_it_can_see():
         {
             "act": "change",
             "package": {
-                "items": [{"format": "youtube_short", "quantity": 3}],
+                "items": [{"format": "youtube_short", "quantity": 3, "quote": "we need 3 shorts"}],
                 "quote": "we need 3 shorts",
             },
         },
@@ -72,7 +72,7 @@ def test_reader_keeps_a_quantity_correction_it_can_see():
         {
             "act": "change",
             "package": {
-                "items": [{"format": "youtube_short", "quantity": 3}],
+                "items": [{"format": "youtube_short", "quantity": 3, "quote": "we need 3 reels"}],
                 "quote": "we need 3 reels",
             },
         },
@@ -80,7 +80,7 @@ def test_reader_keeps_a_quantity_correction_it_can_see():
         {
             "act": "change",
             "package": {
-                "items": [{"format": "youtube_short", "quantity": 5}],
+                "items": [{"format": "youtube_short", "quantity": 5, "quote": "we need 3 shorts"}],
                 "quote": "we need 3 shorts",
             },
         },
@@ -88,7 +88,7 @@ def test_reader_keeps_a_quantity_correction_it_can_see():
         {
             "act": "change",
             "package": {
-                "items": [{"format": "instagram_reel", "quantity": 3}],
+                "items": [{"format": "instagram_reel", "quantity": 3, "quote": "we need 3 shorts"}],
                 "quote": "we need 3 shorts",
             },
         },
@@ -134,8 +134,8 @@ def test_three_stories_become_one_set_for_lucia():
             "act": "info",
             "package": {
                 "items": [
-                    {"format": "instagram_reel", "quantity": 1},
-                    {"format": "instagram_story", "quantity": 3},
+                    {"format": "instagram_reel", "quantity": 1, "quote": "a Reel + 3 stories"},
+                    {"format": "instagram_story", "quantity": 3, "quote": "a Reel + 3 stories"},
                 ],
                 "quote": "a Reel + 3 stories",
             },
@@ -261,6 +261,7 @@ def test_no_invented_deadline_or_flag():
 
 
 @pytest.mark.parametrize(("budget", "opening_total"), [("1,525", "1800.00"), ("1,600", "1700.00")])
+@pytest.mark.usefixtures("first_counter_on")
 def test_a_lowered_budget_after_our_counter_keeps_the_price(budget, opening_total):
     # We move only when the brand moves toward us: a lower figure gets the same price again.
     opened = decide(
@@ -272,6 +273,7 @@ def test_a_lowered_budget_after_our_counter_keeps_the_price(budget, opening_tota
     assert lowered["sheet"]["quote"]["total"] == opening_total
 
 
+@pytest.mark.usefixtures("first_counter_on")
 def test_first_counter_checks_budget_evidence_with_the_default_content_language():
     brief = TOMAS_SHORT.replace(" in Spanish", "")
     clean = decide(brief + " Our budget is USD 800.")["sheet"]
@@ -448,7 +450,7 @@ def test_judge_flag_triggers_one_re_read_and_the_reply_is_rebuilt_by_code():
             return {
                 "act": "change",
                 "package": {
-                    "items": [{"format": "youtube_short", "quantity": 3}],
+                    "items": [{"format": "youtube_short", "quantity": 3, "quote": "we need 3 shorts"}],
                     "quote": "we need 3 shorts",
                 },
             }
@@ -563,8 +565,8 @@ def test_shared_quote_cannot_swap_quantities_between_formats():
             "package": {
                 "quote": message,
                 "items": [
-                    {"format": "instagram_reel", "quantity": 2},
-                    {"format": "tiktok_video", "quantity": 1},
+                    {"format": "instagram_reel", "quantity": 2, "quote": message},
+                    {"format": "tiktok_video", "quantity": 1, "quote": message},
                 ],
             },
         },

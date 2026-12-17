@@ -1,5 +1,5 @@
 {
-  "version": "challenge-b6-v1.6",
+  "version": "challenge-b6-v1.7",
   "cases": [
     {
       "id": "E01",
@@ -687,7 +687,9 @@
           "op": "start",
           "text": "Hi Lucía. We're a running apparel brand looking for one Instagram Reel in Spanish on {day60}, 61 days of worldwide paid usage, no exclusivity, net 30. Our budget is USD 2000.",
           "expect": {
-            "deal.quote.total": "2150.00",
+            "deal.quote.total": "2280.00",
+            "deal.quote.offer_terms.paid_usage_days": 61,
+            "agreement": null,
             "deal.scope_alternative.total": "1920.00"
           }
         },
@@ -996,7 +998,9 @@
           "op": "start",
           "text": "Hi Lucía! We're Pulse Athletics, a fitness apparel brand. We'd like one Instagram Reel in Spanish published on {day60} with 61 days of worldwide paid usage. Budget USD 2,000, no exclusivity, net 30.",
           "expect": {
-            "deal.quote.total": "2150.00",
+            "deal.quote.total": "2280.00",
+            "deal.quote.offer_terms.paid_usage_days": 61,
+            "agreement": null,
             "deal.scope_alternative.total": "1920.00"
           }
         },
@@ -1153,12 +1157,18 @@
           "op": "message",
           "text": "We could do $1.5k CAD",
           "expect": {
-            "deal.status": "clarifying",
-            "deal.quote": null,
+            "deal.status": "quoted",
+            "deal.quote.total": "1200.00",
+            "deal.brand.latest_amount": "1000.00",
+            "deal.terms.brand_amount": "1000.00",
+            "original_offer_unchanged": true,
             "agreement": null
           },
-          "includes": {
-            "deal.unresolved": "brand_amount"
+          "checks": {
+            "negotiation": {
+              "reply_includes": ["USD", "?"],
+              "unchanged": ["deal.quote", "deal.terms"]
+            }
           }
         },
         {

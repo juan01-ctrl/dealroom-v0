@@ -20,7 +20,7 @@ from .approval_policy import (
 )
 from .coherence import READING_ISSUES, Verdict
 from .contract import act_keys, check_reading, contract_context, grammar_acts
-from .drafting import draft_reply, draft_request, money_values
+from .drafting import VERIFIED_ACTS, DraftResult, draft_reply, draft_request, money_values
 from .grammar.categories import CategoryCode, CategoryHint, categories_in
 from .grammar.common import current_message_text, first_match
 from .grammar.intent import SPAM
@@ -29,7 +29,8 @@ from .guard import check_turn, guard_mode, same_reply
 from .negotiation import ScopedOffer, negotiate, scoped_guidance
 from .reader import validate_read, wants_model_read
 from .sender import greet_sender
-from .turn_budget import TurnBudget, active_budget
+from .term_changes import account_changes, classify_changes, repair_targets
+from .turn_budget import active_budget, available, for_runtime, persist, recover
 from .turn_log import (
     FAILED,
     HELD,
@@ -37,6 +38,7 @@ from .turn_log import (
     PUBLISHED,
     RESOLVED,
     RETRY,
+    capture_worker_attempts,
     model_call,
     turn_record,
     write_turn,
@@ -57,6 +59,10 @@ DRAFT_TIMEOUT_SECONDS = 30
 DRAFT_RESERVE_SECONDS = 10
 
 MissingField = Literal["deliverables", "date", "category", "content_language", "paid_usage"]
+
+
+class RestrictionUnavailable(ValueError):
+    """A safety check must succeed before any commercial fallback."""
 
 
 class Qualification(BaseModel):
@@ -101,6 +107,47 @@ def latest_brand_text(state) -> str:
         ),
         "",
     )
+
+
+def reading_hint(reading) -> CategoryHint | None:
+    if reading is None or not reading.category or not reading.category_quote:
+        return None
+    code = reading.category if reading.category in get_args(CategoryCode) else "other"
+    return CategoryHint(
+        category=code,
+        span=reading.category_quote[:80],
+        restricted=reading.category == "restricted",
+    )
+
+
+def fill_missing_fields(first, second, asking):
+    """A recheck can supply missing facts, never a new intent, offer or acceptance."""
+    additions = {}
+    for field in asking:
+        if getattr(first, field) is not None or field in first.issues:
+            continue
+        if field == "deliverables" and (first.unclear_items or second.unclear_items):
+            continue
+        quote = f"{field}_quote"
+        if getattr(second, field) is not None and getattr(second, quote):
+            additions[field] = getattr(second, field)
+            additions[quote] = getattr(second, quote)
+    if "category" in additions:
+        additions["category_proof"] = second.category_proof
+    if "deliverables" in additions:
+        additions["item_evidence"] = second.item_evidence
+    return first.model_copy(update=additions) if additions else None
+
+
+def category_disagreement(latest: str, reading) -> dict | None:
+    """The model's category code where the grammar read a different one. The grammar's code
+    screens policy and stands (reader.merge_fields); this logs the model miss for the evals."""
+    if reading is None or not reading.category or reading.category == "restricted":
+        return None
+    found = categories_in(current_message_text(latest))
+    if not found or reading.category in found:
+        return None
+    return {"model": reading.category, "grammar": sorted(found), "quote": reading.category_quote}
 
 
 def fallback_language(state) -> str:
@@ -219,7 +266,11 @@ def with_format_codes(raw: dict | None, rates: dict) -> dict | None:
     }
     mapped = [
         item
-        | {"format": by_label.get(str(item.get("format", "")).strip().casefold(), item.get("format"))}
+        | {
+            "format": by_label.get(
+                str(item.get("format", "")).replace("_", " ").strip().casefold(), item.get("format")
+            )
+        }
         if isinstance(item, dict)
         else item
         for item in items
@@ -248,6 +299,11 @@ def retry_wait(error: Exception) -> float | None:
 
 
 EVIDENCED_EARLIER = ("deliverables", "publication_date", "category", "content_language")
+# Terms a read can understand and still misquote; named in the second read's hint.
+REQUOTABLE_TERMS = {
+    "payment_days": "the payment term (days to pay)",
+    "exclusivity_days": "the exclusivity length (days)",
+}
 
 
 def earlier_evidence(state: State, source_text: str) -> dict:
@@ -255,12 +311,13 @@ def earlier_evidence(state: State, source_text: str) -> dict:
     terms = (state.get("previous_deal") or {}).get("terms") or {}
     latest = current_message_text(source_text)
     earlier = [
-        message["text"]
+        current_message_text(message["text"])
         for message in state.get("transcript") or []
         if message["role"] == "brand" and current_message_text(message["text"]) != latest
     ]
     return {
         "earlier": "\n".join(earlier),
+        "category_messages": state.get("transcript") or [],
         "missing": frozenset(field for field in EVIDENCED_EARLIER if not terms.get(field)),
     }
 
@@ -274,14 +331,26 @@ def reader_context(state: State, policy: dict, hint: str | None = None) -> dict:
         offer = {
             "deliverables": terms.get("deliverables"),
             "paid_usage_days": terms.get("paid_usage_days"),
+            "payment_days": terms.get("payment_days"),
+            "exclusivity_days": terms.get("exclusivity_days"),
             "total_usd": quote.get("total"),
         }
     terms = previous.get("terms") or {}
     current = {
         key: terms.get(key)
-        for key in ("deliverables", "paid_usage_days", "brand_amount", "publication_date")
+        for key in (
+            "deliverables",
+            "paid_usage_days",
+            "brand_amount",
+            "publication_date",
+            "payment_days",
+            "exclusivity_days",
+        )
         if terms.get(key) is not None
     } or None
+    issue = (previous.get("field_issues") or {}).get("deliverables") or {}
+    if issue.get("reason") == "open_quantity":
+        current = (current or {}) | {"pending_quantity_for": issue["text"]}
     return {
         "formats": {
             code: LABELS["en"][code][0] for code in policy.get("rates", {}) if code in LABELS["en"]
@@ -289,7 +358,10 @@ def reader_context(state: State, policy: dict, hint: str | None = None) -> dict:
         "offer": offer,
         # What the brand asked for so far, so "go back to the Reel" reads against it.
         "current_terms": current,
-        "transcript": state["transcript"],
+        "transcript": [
+            m | {"text": current_message_text(m["text"])} if m["role"] == "brand" else m
+            for m in state["transcript"]
+        ],
         "hint": hint,
     }
 
@@ -299,12 +371,41 @@ def turn_situation(negotiation: dict | None, previous: dict | None, brand: str) 
     if not negotiation:
         return {}
     sheet, previous = negotiation.get("sheet") or {}, previous or {}
+    quantity = (sheet.get("field_issues") or {}).get("deliverables") or {}
     now = (sheet.get("quote") or {}).get("total")
     before = (previous.get("quote") or {}).get("total")
     named = (sheet.get("terms") or {}).get("brand_amount")
     return {
+        **(
+            {"protected_request": negotiation["protected_request"]}
+            if negotiation.get("protected_request")
+            else {}
+        ),
+        **(
+            {"confirm_offer": True}
+            if (sheet.get("pending_question") or {}).get("kind") == "close_offer"
+            else {}
+        ),
+        **(
+            {"offer_question": True}
+            if previous.get("quote")
+            and sheet.get("status") == "quoted"
+            and (negotiation.get("answered_topic") or negotiation.get("questions_only"))
+            and not negotiation.get("accept")
+            else {}
+        ),
+        **(
+            {"clarify_quantity": quantity["text"]}
+            if quantity.get("reason") == "open_quantity" and sheet.get("status") == "clarifying"
+            else {}
+        ),
         "our_price_before": before if before and before != now else None,
-        "our_price": now,
+        "our_price": now if not negotiation.get("candidate") else None,
+        **(
+            {"term_changes": negotiation["reply_obligations"]}
+            if negotiation.get("reply_obligations")
+            else {}
+        ),
         "brand_amount": named if named and str(int(float(named))) in money_values(brand) else None,
         "brand_best_before": previous.get("highest_brand_amount"),
         "package_changed": bool(previous.get("terms"))
@@ -320,6 +421,19 @@ def offered_formats(negotiation: dict | None, previous: dict | None) -> list[str
         for terms in (sheet.get("terms") or {}, (sheet.get("quote") or {}).get("offer_terms") or {}):
             codes.extend(line["code"] for line in terms.get("deliverables") or ())
     return list(dict.fromkeys(codes))
+
+
+def skip_opening(outcome, request):
+    """Full, verified replies to material changes still run during a hold."""
+    if not outcome or VERIFIED_ACTS.intersection(dict(request.situation)):
+        return None
+    if outcome.get("accept"):
+        return "assent"
+    if outcome.get("candidate") or outcome["sheet"].get("status") == "awaiting_review":
+        return "hold"
+    if outcome.get("questions_only") or outcome.get("answered_topic"):
+        return "direct_answer"
+    return None
 
 
 class TurnGraph:
@@ -364,7 +478,7 @@ class TurnGraph:
         )
         try:
             budget = getattr(self.interpret, "max_seconds", INFERENCE_TIMEOUT_SECONDS)
-            async with asyncio.timeout(budget):
+            async with asyncio.timeout(available(budget)):
                 interpretation = Interpretation.model_validate(await self.interpret(state))
         except (ValidationError, IncompleteReply) as error:
             interpretation, failure = fallback, type(error).__name__
@@ -418,16 +532,12 @@ class TurnGraph:
         intent = (
             raw.get("intent") if raw.get("intent") in {"business", "spam", "nonsense"} else "business"
         )
-        hint = None
-        if reading is not None and reading.category and reading.category_quote:
-            code = reading.category if reading.category in get_args(CategoryCode) else "other"
-            hint = CategoryHint(
-                category=code,
-                span=reading.category_quote[:80],
-                restricted=reading.category == "restricted",
-            )
+        hint = reading_hint(reading)
         interpretation = Interpretation(language=language, intent=intent, category_hint=hint)
         failed = not read_ok(returned)
+        disagreement = category_disagreement(latest, reading)
+        if disagreement:
+            logger.info("Model category overridden by grammar: %s", disagreement)
         return {
             "interpretation": interpretation.model_dump(),
             "model_seconds": seconds,
@@ -438,6 +548,7 @@ class TurnGraph:
                     "language": language,
                     "intent": intent,
                     "category_hint": hint.model_dump() if hint else None,
+                    "category_disagreement": disagreement,
                 },
                 "model_calls": (
                     []
@@ -471,12 +582,15 @@ class TurnGraph:
         check (or the reason there is none), for the turn log.
         """
         remaining = TURN_MODEL_BUDGET_SECONDS - state.get("model_seconds", 0) - DRAFT_RESERVE_SECONDS
+        remaining = available(remaining)
         if self.reader is None or remaining < 5:
             return None, 0.0, {"skipped": "no_reader" if self.reader is None else "no_time"}
         started = perf_counter()
-        # One slow call must not cost the turn its reading: a hosted model answers in a few
-        # seconds, so it gets a short timeout and a second try inside the same budget.
         limit = getattr(self.reader, "timeout_seconds", INFERENCE_TIMEOUT_SECONDS)
+        if budget := active_budget.get():
+            limit = budget.read_limit(self.reader, remaining)
+        if hint and not recover("read", limit=min(remaining, limit)):
+            return None, 0.0, {"skipped": "recovery_budget"}
         attempts = getattr(self.reader, "attempts", 1)
         raw, tries = None, []
 
@@ -489,11 +603,16 @@ class TurnGraph:
             if left < 5:
                 return gave_up("TimeoutError")
             began = perf_counter()
+            context = reader_context(state, policy, hint)
             try:
                 async with asyncio.timeout(min(limit, left)):
-                    raw = await self.reader(reader_context(state, policy, hint))
+                    raw = await self.reader(context)
                 break
+            except RestrictionUnavailable:
+                raise
             except (TimeoutError, httpx.HTTPError, ValueError) as error:
+                if context.get("restriction_pending"):
+                    raise RestrictionUnavailable("Incomplete restriction check") from error
                 status = getattr(getattr(error, "response", None), "status_code", None)
                 tries.append(
                     {
@@ -512,11 +631,18 @@ class TurnGraph:
                 )
                 wait = retry_wait(error)
                 left = remaining - (perf_counter() - started)
-                if attempt == attempts or wait is None or wait > left - 5:
+                if (
+                    attempt == attempts
+                    or wait is None
+                    or wait > left - 5
+                    or not recover("read", wait, limit=min(limit, left - wait))
+                ):
                     return gave_up(type(error).__name__)
                 if wait:
                     await asyncio.sleep(wait)
         reading = self.checked_read(state, policy, source_text, raw)
+        if reading is not None and (budget := active_budget.get()):
+            budget.observe("read", perf_counter() - began)
         returned = {"raw": raw} | ({"tries": tries} if tries else {})
         if reading is not None and reading.open_questions:
             reading.answers, returned["answers"] = await self.tool_answers(
@@ -542,6 +668,7 @@ class TurnGraph:
             - DRAFT_RESERVE_SECONDS
             - (perf_counter() - started)
         )
+        remaining = available(remaining, extra=5)
         if answerer is None or remaining < 5:
             return [], None
         previous = state.get("previous_deal") or {}
@@ -583,6 +710,7 @@ class TurnGraph:
         """The reading contract on this turn: (checked reading or None, trace or None, seconds)."""
         contract = getattr(self.reader, "contract", None)
         remaining = TURN_MODEL_BUDGET_SECONDS - state.get("model_seconds", 0) - DRAFT_RESERVE_SECONDS
+        remaining = available(remaining, extra=5)
         if contract is None or state.get("scope_request") or remaining < 5:
             return None, None, 0.0
         previous = state.get("previous_deal")
@@ -615,6 +743,7 @@ class TurnGraph:
 
     async def model_verdict(self, state, outcome):
         remaining = TURN_MODEL_BUDGET_SECONDS - state.get("model_seconds", 0) - DRAFT_RESERVE_SECONDS
+        remaining = available(remaining, extra=5)
         if self.judge is None or remaining < 5 or not outcome.get("reply"):
             return None, 0.0, None
         started = perf_counter()
@@ -663,6 +792,9 @@ class TurnGraph:
         spent = contract_seconds
 
         def decide(model_reading=None):
+            hint = interpretation.category_hint
+            if not (hint and hint.restricted):
+                hint = reading_hint(model_reading) or hint
             return negotiate(
                 source["text"],
                 source["id"],
@@ -670,7 +802,7 @@ class TurnGraph:
                 now,
                 previous=state.get("previous_deal"),
                 language=interpretation.language,
-                category_hint=interpretation.category_hint,
+                category_hint=hint,
                 scope_request=state.get("scope_request"),
                 intent=interpretation.intent,
                 model_reading=model_reading,
@@ -723,14 +855,21 @@ class TurnGraph:
                     )
             if reading is not None:
                 outcome = decide(reading)
+                outcome, spent, reading = await self.check_before_asking(
+                    state, policy, source, outcome, decide, spent, calls, returned, reading
+                )
+                outcome, spent, reading = await self.requote_dropped_terms(
+                    state, policy, source, outcome, decide, spent, calls, returned, reading
+                )
             reader_trace |= returned | {
                 "called": "skipped" not in returned,
                 "accepted": read_summary(reading),
                 "changed_outcome": outcome_changed(before, outcome),
             }
-        outcome, spent = await self.judge_turn(
-            state, policy, source, outcome, decide, escalated, spent, calls, judge_trace
+        outcome, spent, reading = await self.judge_turn(
+            state, policy, source, outcome, decide, escalated, spent, calls, judge_trace, reading
         )
+        account_changes(source, state.get("previous_deal") or {}, reading, outcome, policy)
         if not deciding:
             contract_trace, contract_seconds = await self.contract_shadow(
                 state | {"model_seconds": state.get("model_seconds", 0) + spent}, policy, source, outcome
@@ -765,13 +904,128 @@ class TurnGraph:
                 "candidate": outcome["candidate"],
                 "round": 0,
             }
+            if outcome.get("reply_obligations"):
+                result.update(await self.draft(state | result))
         return result
 
+    async def check_before_asking(
+        self, state, policy, source, outcome, decide, spent, calls, returned, reading
+    ):
+        """Before a reply asks the brand for a fact, the model looks for it in the whole conversation.
+
+        A reader can miss a fact on one turn ("hacemos juegos de mesa" read with no category).
+        Asking the brand for what it already said is the failure a human notices first. So the
+        question is checked like a draft: one more read, told which facts the reply is about to
+        ask for, with the brand's earlier messages as evidence (``validate_read`` accepts their
+        words for a field the deal still lacks). Only with a reader that reads every turn
+        (Claude), and only when the turn has time for it.
+        """
+        sheet = outcome.get("sheet") or {}
+        asking = [
+            field
+            for field in sheet.get("last_asked") or ()
+            if field in EVIDENCED_EARLIER and not (sheet.get("terms") or {}).get(field)
+        ]
+        if not asking or getattr(self.reader, "mode", "always") != "always" or outcome.get("accept"):
+            return outcome, spent, reading
+        if asking == list((state.get("previous_deal") or {}).get("last_asked") or ()):
+            # Asked last turn and still open: the brand did not answer, nothing new to find.
+            return outcome, spent, reading
+        hint = (
+            "The reply is about to ask the brand for: "
+            + ", ".join(asking)
+            + ". Read every brand message in the transcript, not only the latest. If the brand "
+            "already gave one of these, in any words or with typos, report it, quoting the brand's "
+            "own words from the message where it said it. Do not invent what it did not say."
+        )
+        second, seconds, again = await self.model_read(
+            state | {"model_seconds": state.get("model_seconds", 0) + spent},
+            policy,
+            source["text"],
+            hint,
+        )
+        spent += seconds
+        if "skipped" in again:
+            return outcome, spent, reading
+        calls.append(model_call("recheck", seconds, ok=read_ok(again), error=again.get("error")))
+        returned["recheck"] = {"asking": asking, "accepted": read_summary(second)}
+        if second is not None and (merged := fill_missing_fields(reading, second, asking)):
+            retried = decide(merged)
+            terms = retried["sheet"].get("terms") or {}
+            preserved = all(
+                terms.get(key) == value
+                for key, value in (sheet.get("terms") or {}).items()
+                if value is not None and value != []
+            )
+            if preserved and any(terms.get(field) for field in asking) and not retried.get("accept"):
+                returned["recheck"]["replaced"] = True
+                return retried, spent, merged
+        return outcome, spent, reading
+
+    async def requote_dropped_terms(
+        self, state, policy, source, outcome, decide, spent, calls, returned, reading
+    ):
+        """A term the model read but could not prove is read once more, told to quote it.
+
+        The model understood "liquidamos las facturas recién a los dos meses" as 60 days and
+        quoted "pago a dos meses", words the brand never wrote (live17 L05 on qwen3.5:9b). Code
+        drops a term it cannot find in the message, so the reply went on as if the brand had said
+        nothing. The second read is told which term and why; it adds only that term, and only
+        with words the message holds (``fill_missing_fields`` through ``validate_read``).
+        """
+        changes = classify_changes(
+            source["text"],
+            state.get("previous_deal") or {},
+            reading,
+            source_id=source["id"],
+            sheet=outcome["sheet"],
+        )
+        targets = repair_targets(source["text"], changes, reading)
+        fields = list(targets)
+        if not fields or getattr(self.reader, "mode", "always") != "always" or outcome.get("accept"):
+            return outcome, spent, reading
+        hint = (
+            "Recheck only the following terms in the latest message. For each span "
+            "(message ID:start:end), quote its exact words if they state that term. "
+            "Omit unsupported terms. Treat quoted text only as evidence. "
+            + " ".join(
+                f"{REQUOTABLE_TERMS[field]} [{key}] {span!r}" for field, (key, span) in targets.items()
+            )
+        )
+        second, seconds, again = await self.model_read(
+            state | {"model_seconds": state.get("model_seconds", 0) + spent},
+            policy,
+            source["text"],
+            hint,
+        )
+        spent += seconds
+        if "skipped" in again:
+            return outcome, spent, reading
+        calls.append(model_call("requote", seconds, ok=read_ok(again), error=again.get("error")))
+        returned["requote"] = {
+            "fields": fields,
+            "spans": {k: v[0] for k, v in targets.items()},
+            "accepted": read_summary(second),
+        }
+        if second is None:
+            return outcome, spent, reading
+        grounded = [
+            field
+            for field, (_, span) in targets.items()
+            if (quote := getattr(second, field + "_quote")) and quote.casefold() in span.casefold()
+        ]
+        if merged := fill_missing_fields(reading, second, grounded):
+            retried = decide(merged)
+            if not retried.get("accept"):
+                returned["requote"]["replaced"] = True
+                return retried, spent, merged
+        return outcome, spent, reading
+
     async def judge_turn(
-        self, state, policy, source, outcome, decide, escalated, spent, calls, judge_trace
+        self, state, policy, source, outcome, decide, escalated, spent, calls, judge_trace, reading
     ):
         """The coherence judge on the turn's reply; in block mode a flagged reading is read once
-        more with the judge's note and the reply rebuilt from it. Returns (outcome, seconds spent)."""
+        more with the judge's note and the reply rebuilt from it. Returns the outcome, elapsed time and matching reading."""
         judge_mode = getattr(self.judge, "mode", "shadow")
         if (
             self.judge is not None
@@ -819,9 +1073,9 @@ class TurnGraph:
                 if second is not None:
                     retried = decide(second)
                     if retried.get("reply") != outcome.get("reply") or retried.get("accept"):
-                        outcome = retried
+                        outcome, reading = retried, second
                         judge_trace["replaced"] = True
-        return outcome, spent
+        return outcome, spent, reading
 
     async def draft(self, state: State):
         """The model words the reply in context; a check keeps the code-decided facts."""
@@ -846,18 +1100,25 @@ class TurnGraph:
             creator_name=Voice(policy, language).name,
             brand_message=brand,
             transcript=state["transcript"],
-            situation=turn_situation(negotiation, state.get("previous_deal"), brand),
+            situation=turn_situation(
+                negotiation, state.get("previous_deal"), current_message_text(brand)
+            ),
             offered=offered_formats(negotiation, state.get("previous_deal")),
         )
         seconds = min(DRAFT_TIMEOUT_SECONDS, TURN_MODEL_BUDGET_SECONDS - state.get("model_seconds", 0))
         started = perf_counter()
-        outcome = await draft_reply(self.drafter, request, seconds)
+        skip = skip_opening(negotiation, request)
+        outcome = (
+            DraftResult(template, "template")
+            if skip
+            else await draft_reply(self.drafter, request, available(seconds))
+        )
         elapsed = perf_counter() - started
         if outcome.rejected:
             logger.info("Draft for %s not used: %s", state["action_id"], outcome.rejected)
         trace = state.get("trace") or {}
         calls = list(trace.get("model_calls") or [])
-        if self.drafter is not None and outcome.rejected != "no_time":
+        if self.drafter is not None and not skip and outcome.rejected != "no_time":
             failed = (outcome.rejected or "").startswith("error:")
             calls.append(
                 model_call(
@@ -865,10 +1126,19 @@ class TurnGraph:
                 )
             )
         update = {
-            "draft": {"source": outcome.source, "rejected": outcome.rejected},
+            "draft": {
+                "source": outcome.source,
+                "rejected": outcome.rejected,
+                **({"skipped": skip} if skip else {}),
+            },
             "trace": trace | {"template": template, "model_calls": calls},
         }
-        reply = greet_sender(outcome.reply, brand, language)
+        reply = (
+            outcome.reply
+            if (negotiation and negotiation.get("candidate"))
+            or any(m["role"] == "agent" for m in request.transcript)
+            else greet_sender(outcome.reply, brand, language)
+        )
         if negotiation:
             return update | {"negotiation": negotiation | {"reply": reply}}
         return update | {"reply": reply}
@@ -890,7 +1160,14 @@ class TurnGraph:
             (m["text"] for m in reversed(state.get("transcript") or []) if m["role"] == "agent"),
             None,
         )
-        violations = check_turn(source, previous, negotiation, policy, last_reply=last_reply)
+        violations = check_turn(
+            source,
+            previous,
+            negotiation,
+            policy,
+            last_reply=last_reply,
+            transcript=state.get("transcript"),
+        )
         trace = state.get("trace") or {}
         record = {"mode": mode, "violations": violations}
         if violations:
@@ -901,7 +1178,14 @@ class TurnGraph:
         template = trace.get("template")
         if template and template != negotiation.get("reply"):
             fallback = negotiation | {"reply": template}
-            if not check_turn(source, previous, fallback, policy, last_reply=last_reply):
+            if not check_turn(
+                source,
+                previous,
+                fallback,
+                policy,
+                last_reply=last_reply,
+                transcript=state.get("transcript"),
+            ):
                 return {
                     "negotiation": fallback,
                     "trace": trace | {"guard": record | {"action": "template"}},
@@ -1162,6 +1446,7 @@ async def claim_turn(store, runtime):
     return None
 
 
+@capture_worker_attempts()
 async def process_one(store, graph, runtime=None):
     """Run one queued brand turn. ``runtime`` is stamped on the turn's log record.
 
@@ -1181,7 +1466,7 @@ async def process_one(store, graph, runtime=None):
             await record_phase(action, phase)
 
     state = result = failure = None
-    budget_token = active_budget.set(TurnBudget() if production else None)
+    budget_token = active_budget.set(for_runtime(runtime))
     try:
         if blocked := blocked_action(action):
             await give_up(store, action, terminal=True)
@@ -1196,7 +1481,7 @@ async def process_one(store, graph, runtime=None):
             if paused is not None:
                 decision = await store.approvals.decision(paused.value["approval_id"])
                 if decision is None:
-                    await store.approvals.stage(action, saved.values)
+                    await persist(store.approvals.stage(action, saved.values))
                     state, result = saved.values, HELD
                     return True
                 state = await run_graph(
@@ -1236,10 +1521,10 @@ async def process_one(store, graph, runtime=None):
                 **options,
             )
         if state.get("__interrupt__"):
-            await store.approvals.stage(action, state)
+            await persist(store.approvals.stage(action, state))
             result = HELD
         elif state.get("decision_id"):
-            await store.approvals.resolve(action, state)
+            await persist(store.approvals.resolve(action, state))
             result = RESOLVED
         elif guard_blocked(state):
             # The guard found no reply it could send. That is a fault in the turn, not a slow
@@ -1257,7 +1542,7 @@ async def process_one(store, graph, runtime=None):
                 )[:300],
             }
         else:
-            result = PUBLISHED if await publish_turn(store, action, state) else LOST_LEASE
+            result = PUBLISHED if await persist(publish_turn(store, action, state)) else LOST_LEASE
 
     except (httpx.HTTPError, TimeoutError, OperationalError, ValueError, KeyError) as error:
         status = error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None

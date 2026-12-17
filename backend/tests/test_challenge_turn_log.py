@@ -30,7 +30,10 @@ def flagged_turn(text, quote):
         if context.get("hint"):
             return {
                 "act": "change",
-                "package": {"items": [{"format": "youtube_short", "quantity": 3}], "quote": quote},
+                "package": {
+                    "items": [{"format": "youtube_short", "quantity": 3, "quote": quote}],
+                    "quote": quote,
+                },
             }
         return {"act": "other"}
 

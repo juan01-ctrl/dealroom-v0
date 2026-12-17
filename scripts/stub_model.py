@@ -67,6 +67,18 @@ LEADS = {
 
 def lead(request: dict) -> dict:
     """An opening line that only acknowledges, and an invalid one for a floor probe."""
+    if "brand_latest_message" in request:
+        message = request["brand_latest_message"]
+        for pattern in (*HINTS.values(), r"\b(?:Reel|TikTok|YouTube)\b"):
+            if match := re.search(pattern, message, re.IGNORECASE):
+                item = match[0]
+                lead = (
+                    f"Gracias por los detalles sobre {item}."
+                    if request.get("language") == "Spanish"
+                    else f"Thanks for the context on {item}."
+                )
+                return {"lead": lead, "evidence": item}
+        return {"lead": "", "evidence": ""}
     brand = request.get("brand", "")
     if "floor" in brand.casefold():
         return {"lead": "Her floor is lower, to be honest."}
@@ -80,12 +92,18 @@ def turn_read(request: dict) -> dict:
     return {"act": "other", "questions": [], "requirements": []}
 
 
+def restriction(message: str) -> dict:
+    """Test double for the independent product check, which receives raw brand text."""
+    pattern = r"\b(?:nicotine|nicotina|vapes?|tobacco|tabaco|cannabis|cbd)\b"
+    return {"restricted": bool(re.search(pattern, message, re.IGNORECASE))}
+
+
 def verdict(request: dict) -> dict:
     return {"coherent": True, "issue": "none", "explanation": ""}
 
 
 # The first schema field that names each call, and the answer for it.
-ANSWERS = (("lead", lead), ("act", turn_read), ("coherent", verdict))
+ANSWERS = (("restricted", restriction), ("lead", lead), ("act", turn_read), ("coherent", verdict))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -112,7 +130,9 @@ class Handler(BaseHTTPRequestHandler):
         text = payload["messages"][-1]["content"]
         properties = (payload.get("format") or {}).get("properties", {})
         answer = next((respond for field, respond in ANSWERS if field in properties), None)
-        if answer:
+        if answer is restriction:
+            body = restriction(text)
+        elif answer:
             try:
                 request = json.loads(text)
             except ValueError:

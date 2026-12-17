@@ -12,7 +12,7 @@ creator at its launch event. Three things went wrong:
   outputs compile ("Schema is too complex"), so the agent ran on the grammar alone.
 """
 
-from app.challenge.models import claude_schema
+from app.challenge.models import claude_schema, required_defaults
 from app.challenge.reader import TurnRead
 
 BRIEF = (
@@ -56,7 +56,8 @@ def test_the_turn_reading_schema_stays_within_what_claude_compiled_in_production
     # The reader schema last compiled by Claude on the hosted demo had 17 optional and 12
     # union-typed properties. Claude also caps the compiled grammar's size, which the explicit
     # limits (24 and 16) do not show: growing past this budget needs a live check first.
-    optional, unions = schema_cost(claude_schema(TurnRead.model_json_schema()))
+    # Measured on the schema actually sent: fields with a default go out required (#93).
+    optional, unions = schema_cost(claude_schema(required_defaults(TurnRead.model_json_schema())))
     assert optional <= 17 and unions <= 12, (optional, unions)
 
 
