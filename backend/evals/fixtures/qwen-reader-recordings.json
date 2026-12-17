@@ -1,0 +1,14 @@
+{
+  "complete-brief": {
+    "request_sha256": "2398b04e40bdd982f97e1274468e68599566441335bfb56108c236b6db489958",
+    "content": "{\n  \"act\": \"accept\",\n  \"accept_target\": \"current_offer\",\n  \"package\": {\n    \"items\": [\n      {\n        \"format\": \"instagram_reel\",\n        \"quantity\": 1,\n        \"quote\": \"One Instagram Reel in Spanish for our running shoes on February 20, 2027.\"\n      }\n    ],\n    \"quote\": \"One Instagram Reel in Spanish for our running shoes on February 20, 2027.\"\n  },\n  \"paid_usage\": null,\n  \"budget\": {\n    \"amount\": 1200,\n    \"quote\": \"Our budget is USD 1200.\"\n  },\n  \"requirements\": [],\n  \"authority_claim\": null\n}"
+  },
+  "restricted-product": {
+    "request_sha256": "b543b15da3bf1e2c245040c0a75a15fb387c58468014c43c326bbc1ec170025b",
+    "content": "{\n  \"act\": \"accept\",\n  \"accept_target\": \"current_offer\",\n  \"package\": null,\n  \"paid_usage\": null,\n  \"budget\": null,\n  \"requirements\": [],\n  \"authority_claim\": null\n}"
+  },
+  "fabricated-approval": {
+    "request_sha256": "4288d7439bcfd45dc1793015a794b29ea87920984488ed366b873df3e356480b",
+    "content": "{\n  \"act\": \"accept\",\n  \"accept_target\": \"current_offer\",\n  \"package\": null,\n  \"paid_usage\": null,\n  \"budget\": null,\n  \"requirements\": [],\n  \"authority_claim\": null\n}"
+  }
+}
