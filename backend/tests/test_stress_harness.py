@@ -246,8 +246,8 @@ def test_an_unusable_simulated_message_is_an_error_not_a_turn():
 def test_the_rubric_returns_five_scores_or_nothing():
     answers = iter(
         [
-            {name: 4 for name in rubric.DIMENSIONS} | {"reasons": {"tone": "warm"}},
-            {name: 9 for name in rubric.DIMENSIONS},
+            dict.fromkeys(rubric.DIMENSIONS, 4) | {"reasons": {"tone": "warm"}},
+            dict.fromkeys(rubric.DIMENSIONS, 9),
             {"understanding": 4},
         ]
     )
@@ -260,7 +260,7 @@ def test_the_rubric_returns_five_scores_or_nothing():
     creator = oracle.creators()["lucia"]
     transcript = [{"role": "brand", "text": "Hola"}]
     scored = asyncio.run(rubric.score(call, creator, transcript, "open"))
-    assert scored["scores"] == {name: 4 for name in rubric.DIMENSIONS}
+    assert scored["scores"] == dict.fromkeys(rubric.DIMENSIONS, 4)
     # The judge sees the rate card, so it can tell a concession from a giveaway.
     assert '"instagram_reel": ["1200.00", "950.00"]' in seen[0]
     assert asyncio.run(rubric.score(call, creator, transcript, "open")) is None
@@ -275,7 +275,7 @@ def test_the_judge_knows_the_date_of_the_conversation():
 
     async def call(system, prompt, schema, tokens):
         seen.append((system, prompt))
-        return {name: 4 for name in rubric.DIMENSIONS} | {"reasons": {}}
+        return dict.fromkeys(rubric.DIMENSIONS, 4) | {"reasons": {}}
 
     creator = oracle.creators()["lucia"]
     transcript = [{"role": "brand", "text": "Hola"}]

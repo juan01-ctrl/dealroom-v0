@@ -242,7 +242,7 @@ def detect_cash(source, patch, unresolved, *, approximate_ok=False, ours=(), sai
     # "around $1,900 total … Does $1,900 work?": the figure said plainly once is the figure.
     qualified = all(qualifiers) if len({cash_value(offer) for offer in offers}) == 1 else any(qualifiers)
     # The same figure repeated ("a Reel for $700 … confirm the $700") is one amount.
-    values = {cash_value(offer) for offer in offers}
+    values: set[Decimal | None] = {cash_value(offer) for offer in offers}
     if (
         len(values) == 1
         and len(offers) > 1

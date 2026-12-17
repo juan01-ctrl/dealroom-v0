@@ -885,10 +885,11 @@ class Voice:
             )
         # A note that only repeats a shorter one with more words ("…, please mention that") is
         # the same note.
+        unique_notes = dict.fromkeys(notes or ())
         notes = [
             note
-            for note in dict.fromkeys(notes or ())
-            if not any(other != note and other.casefold() in note.casefold() for other in notes)
+            for note in unique_notes
+            if not any(other != note and other.casefold() in note.casefold() for other in unique_notes)
         ]
         if notes:
             quoted = ", ".join(f"“{note}”" for note in notes)

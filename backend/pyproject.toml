@@ -12,18 +12,61 @@ dependencies = [
   "psycopg-pool>=3.2,<4",
   "authlib>=1.6,<2",
   "itsdangerous>=2.2,<3",
+  "langchain-core>=1,<2",
 ]
 
 [dependency-groups]
 dev = [
+    "basedpyright>=1,<2",
+    "coverage==7.18.0",
     "hypothesis>=6.100,<7",
+    "pre-commit>=4,<5",
     "pytest>=8,<10",
+    "pytest-cov>=7,<8",
+    "pytest-xdist>=3,<4",
     "ruff>=0.12,<1",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+addopts = "--strict-markers --strict-config --durations=10"
+xfail_strict = true
+faulthandler_timeout = 60
 
 [tool.ruff]
 line-length = 105
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "C4", "UP", "ARG001", "T201", "BLE001", "C90", "RUF100", "PGH003"]
+ignore = ["E501"] # The formatter handles wrapping. Existing regexes and prompts can be long.
+
+[tool.ruff.lint.mccabe]
+max-complexity = 54 # The existing maximum is 53 in term_patch.
+
+[tool.ruff.lint.per-file-ignores]
+"app/challenge/bootstrap.py" = ["T201"] # Command-line status.
+"evals/**/*.py" = ["T201"] # The CLI writes reports and progress to stdout/stderr.
+"app/challenge/grammar/numbers.py" = ["C416"] # Preserve the numeric parsing expressions during the lint rollout.
+"app/challenge/reader.py" = ["C416"] # Preserve the reading expressions during the lint rollout.
+"app/challenge/negotiation.py" = ["ARG001"] # Keep existing turn helper signatures.
+"app/challenge/turn_reading.py" = ["ARG001"] # Preserve the moved turn helper signatures.
+"app/challenge/turn_questions.py" = ["ARG001"] # Preserve the moved turn helper signatures.
+"app/challenge/turn_replies.py" = ["ARG001"] # Preserve the moved turn helper signatures.
+"app/challenge/model_retry.py" = ["ARG001"] # LangGraph requires a state parameter on node callables.
+"app/challenge/tools.py" = ["ARG001"] # Tool handlers share a call signature.
+"app/challenge/store.py" = ["E731"] # Keep the local row-predicate expression as written.
+"app/challenge/voice.py" = ["E731"] # Keep the local message-formatting expression as written.
+"tests/**/*.py" = ["ARG001"] # Fixtures and model doubles deliberately accept unused arguments.
+"tests/test_challenge_close.py" = ["E731"] # Inline request helpers retain the case's local client.
+"tests/test_challenge_retest_findings.py" = ["E731"] # Inline request helpers retain the case's local client.
+
+[tool.basedpyright]
+include = ["app"]
+typeCheckingMode = "basic"
+pythonVersion = "3.12"
+
+[tool.coverage.report]
+# Branch coverage on the starting revision, rounded down. Raise this floor as coverage improves.
+fail_under = 90
+precision = 2

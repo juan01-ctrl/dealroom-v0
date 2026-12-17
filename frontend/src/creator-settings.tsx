@@ -180,7 +180,7 @@ function SettingsForm({ client, creator, initial, reload }: {
           setDraft(view.settings);
           setError("");
         }}>Discard</button>}
-        <button disabled={saving || !dirty}>{saving ? "Saving…" : "Save settings"}</button>
+        <button type="submit" disabled={saving || !dirty}>{saving ? "Saving…" : "Save settings"}</button>
       </span>
     </div>
     {error && <div className="notice" role="alert">{error}

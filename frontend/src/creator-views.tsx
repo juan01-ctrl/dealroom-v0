@@ -19,6 +19,7 @@ export function CreatorData<T>({ creator, fetchData, label, children }: {
     setError("");
     setAttempt((current) => current + 1);
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: A retry reruns the same fetch even when the creator stays the same.
   useEffect(() => {
     let active = true;
     fetchData(creator).then((value) => {
@@ -28,7 +29,7 @@ export function CreatorData<T>({ creator, fetchData, label, children }: {
     });
     return () => { active = false; };
   }, [creator, fetchData, attempt]);
-  if (error) return <div className="notice" role="alert">{error}<button className="secondary" onClick={reload}>Retry</button></div>;
+  if (error) return <div className="notice" role="alert">{error}<button type="button" className="secondary" onClick={reload}>Retry</button></div>;
   if (data === undefined) return <p role="status">Loading {label}…</p>;
   return children(data, reload);
 }
@@ -108,7 +109,10 @@ export function activityDays(rows: Activity[], now = new Date()) {
   for (const row of rows) {
     const label = row.created_at ? dayLabel(row.created_at, now) : "Earlier";
     let day = days.at(-1);
-    if (!day || day.label !== label) days.push(day = { label, entries: [] });
+    if (!day || day.label !== label) {
+      day = { label, entries: [] };
+      days.push(day);
+    }
     const last = day.entries.at(-1);
     // Each noted question is its own line: folding would hide all but one.
     const sameRun = last && last.rows[0].type === row.type && row.type !== "question"

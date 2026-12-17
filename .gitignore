@@ -12,3 +12,7 @@ test-results/
 .DS_Store
 /frontend/dist/
 /frontend/challenge/
+
+/backend/.coverage
+
+/docs/challenge-evals/**/*.json

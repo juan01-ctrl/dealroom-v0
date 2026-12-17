@@ -172,7 +172,8 @@ def approval_chat():
             return subprocess.run(
                 [sys.executable, "-c", WORKER],
                 env=environment,
-                timeout=20,
+                # The worker starts a fresh interpreter and waits for Docker Postgres.
+                timeout=60,
                 capture_output=True,
                 check=False,
             )

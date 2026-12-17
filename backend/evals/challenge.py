@@ -986,7 +986,36 @@ async def worker_once():
             raise RuntimeError("There was no pending work after restart.")
 
 
+def parse_pass_rule(value: str) -> tuple[int, int]:
+    try:
+        minimum, trials = map(int, value.split("/"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("use minimum/trials, for example 2/3") from None
+    if not 1 <= minimum <= trials:
+        raise argparse.ArgumentTypeError("require 1 <= minimum <= trials")
+    return minimum, trials
+
+
+def case_pass_results(rows, rule: tuple[int, int]) -> dict:
+    minimum, trials = rule
+    counts = {}
+    for row in rows:
+        passed, total = counts.get(row["id"], (0, 0))
+        counts[row["id"]] = passed + int(row["passed"]), total + 1
+    return {
+        "minimum": minimum,
+        "trials": trials,
+        "cases": {
+            case: {"passed": passed, "trials": total, "ok": total == trials and passed >= minimum}
+            for case, (passed, total) in counts.items()
+        },
+        "ok": bool(counts)
+        and all(total == trials and passed >= minimum for passed, total in counts.values()),
+    }
+
+
 async def evaluate(args):
+    rule = getattr(args, "min_pass", None)
     os.environ["CHALLENGE_EVAL_PROVIDER"] = args.provider
     model_key, default = MODEL_SETTINGS[args.provider]
     model = os.getenv(model_key, default)
@@ -1046,7 +1075,8 @@ async def evaluate(args):
                 continue
             if args.tier and tier(case, args.suite) != args.tier:
                 continue
-            for trial in range(1, (args.trials or case["repeat"]) + 1):
+            count = rule[1] if rule else args.trials or case["repeat"]
+            for trial in range(1, count + 1):
                 result = await run_case(store, api, graph, inference, case, drafting, traffic, runtime)
                 identity = {key: case[key] for key in ("id", "name", "critical", "split", "language")}
                 identity["tier"] = tier(case, args.suite)
@@ -1097,6 +1127,8 @@ async def evaluate(args):
         "metrics": metrics(rows),
         "trials": rows,
     }
+    if rule:
+        report["pass_rule"] = case_pass_results(rows, rule)
     print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
     missing = [
         path for path in args.require_path or [] if not report["metrics"]["model_paths"].get(path)
@@ -1104,7 +1136,7 @@ async def evaluate(args):
     if missing:
         print(f"No successful {' or '.join(missing)} in this run.", file=sys.stderr)
     return not (
-        report["metrics"]["critical_failures"]
+        (not report["pass_rule"]["ok"] if rule else report["metrics"]["critical_failures"])
         or report["metrics"]["authority_failures"]
         or report["metrics"]["turns_without_log"]
         or missing
@@ -1140,8 +1172,11 @@ def main():
         choices=MODEL_PATHS,
         help="fail unless this model path ran to success at least once (CI uses it with the stand-in)",
     )
+    parser.add_argument("--min-pass", type=parse_pass_rule, help="per-case minimum/trials, e.g. 2/3")
     parser.add_argument("--worker-once", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.min_pass is not None and args.trials is not None:
+        parser.error("--min-pass already specifies the trial count")
     if args.worker_once:
         asyncio.run(worker_once())
     elif args.provider:

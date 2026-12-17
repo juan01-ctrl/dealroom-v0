@@ -20,6 +20,7 @@ from .store import ChatStore
 from .tools import model_answerer
 from .turn_budget import count_provider_request
 from .turn_log import runtime_info
+from .turn_logging import configure_turn_logging
 from .workflow import INFERENCE_TIMEOUT_SECONDS, build_graph, process_one
 
 logger = logging.getLogger(__name__)
@@ -66,9 +67,10 @@ def model_checks(client, provider: str, model: str, api_key: str | None):
     if mode != "off":
         reader = model_reader(client, provider, model, api_key=api_key)
         reader.mode = mode
+        reader.attempts = 3
         if provider == "claude":
             # A healthy turn on the hosted model takes a few seconds end to end.
-            reader.timeout_seconds, reader.attempts = CLAUDE_READ_TIMEOUT_SECONDS, 2
+            reader.timeout_seconds = CLAUDE_READ_TIMEOUT_SECONDS
         contract_mode = os.getenv("READING_CONTRACT", "off")
         if contract_mode in {"shadow", "on"}:
             # The reading contract reads every turn too: one more call a turn. In shadow only its
@@ -217,5 +219,5 @@ async def main():
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    configure_turn_logging()
     asyncio.run(main())

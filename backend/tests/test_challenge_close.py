@@ -528,7 +528,7 @@ def test_the_brand_view_of_a_deal_carries_no_negotiation_internals(approval_chat
     }
     assert deal["quote"]["total"] == "1200.00"
     assert not internals & deal.keys()
-    assert not internals & brand_sheet({key: 1 for key in internals} | {"status": "quoted"}).keys()
+    assert not internals & brand_sheet(dict.fromkeys(internals, 1) | {"status": "quoted"}).keys()
 
 
 def test_a_button_click_while_chat_assent_is_queued_yields_one_agreement(approval_chat):
