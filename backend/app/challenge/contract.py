@@ -245,8 +245,9 @@ def contract_context(sheet: dict | None, transcript: list[dict], formats) -> dic
 def on_the_table(deal: DealSheet) -> dict:
     """The offer the brand last saw: the sheet's quote, or the last published one while a
     clarifying turn holds the quote back."""
-    if (deal.quote or {}).get("total"):
-        return deal.quote
+    quote = deal.quote
+    if quote and quote.get("total"):
+        return quote
     published = deal.published_price
     return (published.quote or {}) if published else {}
 

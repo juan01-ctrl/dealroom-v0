@@ -10,6 +10,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from .drafting import DraftRequest, Written, money_values, turn_facts
+from .model_retry import post_model
 from .workflow import (
     COLD_LOAD_TIMEOUT_SECONDS,
     INFERENCE_TIMEOUT_SECONDS,
@@ -68,7 +69,8 @@ def claude_reasoning(model: str) -> dict:
 async def claude_messages(client: httpx.AsyncClient, api_key: str, model: str, **fields) -> str:
     reasoning = claude_reasoning(model)
     output_config = {**reasoning.pop("output_config", {}), **fields.pop("output_config", {})}
-    response = await client.post(
+    response = await post_model(
+        client,
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
         json={
@@ -198,7 +200,8 @@ def model_interpreter(
                     model,
                     COLD_LOAD_TIMEOUT_SECONDS,
                 )
-            response = await client.post(
+            response = await post_model(
+                client,
                 f"{local_url.rstrip('/')}/api/chat",
                 json={
                     "model": model,
@@ -411,7 +414,8 @@ def model_drafter(
     async def draft(request: DraftRequest) -> "str | Written":
         started = perf_counter()
         if provider == "local":
-            response = await client.post(
+            response = await post_model(
+                client,
                 f"{local_url.rstrip('/')}/api/chat",
                 json={
                     "model": model,
@@ -596,7 +600,8 @@ def structured_caller(client, provider, model, *, local_url=None, api_key=None):
     async def call(system: str, prompt: str, schema: dict, tokens: int) -> dict:
         started = perf_counter()
         if provider == "local":
-            response = await client.post(
+            response = await post_model(
+                client,
                 f"{local_url.rstrip('/')}/api/chat",
                 json={
                     "model": model,

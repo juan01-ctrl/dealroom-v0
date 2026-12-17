@@ -222,7 +222,7 @@ def guidance_prices(instruction: str) -> list[str]:
 
 # "Ask them to…", "can you tell them that…", "pediles que…": what the creator wants put to the
 # brand. ``say`` when the creator states something ("tell them that the date is too close").
-_RELAY_VERBS = (
+_RELAY_VERBS: tuple[tuple[Literal["en", "es"], Literal["ask", "say"], str], ...] = (
     (
         "en",
         "ask",

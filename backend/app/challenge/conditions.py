@@ -3,11 +3,12 @@
 import re
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 
 from .deal_sheet import BrandCondition
 from .terms import Terms
 
-PARTIES = {
+PARTIES: dict[Literal["legal", "finance", "client", "compliance", "management"], str] = {
     "legal": r"\b(?:legal|abogados?|jur[ií]dico)\b",
     "finance": r"\b(?:finance|finanzas|cfo)\b",
     "client": r"\b(?:client|cliente)\b",
