@@ -213,78 +213,65 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip(" \"'")
 
 
-MONTH_NAMES = [
-    "january",
-    "february",
-    "march",
-    "april",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-    "enero",
-    "febrero",
-    "marzo",
-    "abril",
-    "mayo",
-    "junio",
-    "julio",
-    "agosto",
-    "septiembre",
-    "setiembre",
-    "octubre",
-    "noviembre",
-    "diciembre",
-]
-LANGUAGE_NAMES = sorted(
-    {name.casefold() for english, spanish, _ in LANGUAGES.values() for name in (english, spanish)}
+MONTH_NAMES = {
+    1: ["january", "enero"],
+    2: ["february", "febrero"],
+    3: ["march", "marzo"],
+    4: ["april", "abril"],
+    5: ["mayo"],
+    6: ["june", "junio"],
+    7: ["july", "julio"],
+    8: ["august", "agosto"],
+    9: ["september", "septiembre", "setiembre"],
+    10: ["october", "octubre"],
+    11: ["november", "noviembre"],
+    12: ["december", "diciembre"],
+}
+LANGUAGE_NAMES = {
+    code: [english.casefold(), spanish.casefold()] for code, (english, spanish, _) in LANGUAGES.items()
+}
+FORMAT_WORDS = {
+    "instagram_reel": ["reel", "reels"],
+    "instagram_story": ["story", "stories", "historia", "historias"],
+    "stories_set_of_three": ["story", "stories", "historia", "historias"],
+    "tiktok_video": ["tiktok", "tiktoks"],
+    "youtube_short": ["short", "shorts"],
+    "youtube_integration": ["integration", "integrations", "integración", "integraciones"],
+    "youtube_dedicated_video": ["dedicated", "dedicado", "dedicada"],
+    "twitch_mention": ["twitch", "mention", "mentions", "mención", "menciones"],
+}
+# Real words one slip away from a month, a language or a format. They are what they say: "our 3
+# stores" is not three Stories, "as mentioned" is not a mention, "in Germany" is not German.
+NOT_TYPOS = frozenset(
+    "store stores storey storeys shot shots mentioned mentioning dedicate dedicates integrating "
+    "mayor marcha trench germany korea russia france poland polished".split()
 )
-FORMAT_NAMES = [
-    "reel",
-    "reels",
-    "story",
-    "stories",
-    "historia",
-    "historias",
-    "tiktok",
-    "tiktoks",
-    "short",
-    "shorts",
-    "integration",
-    "integrations",
-    "integración",
-    "integraciones",
-    "dedicated",
-    "dedicado",
-    "dedicada",
-    "twitch",
-    "mention",
-    "mentions",
-    "mención",
-    "menciones",
-]
 
 
-def respelled(quote: str, names: list[str]) -> str:
-    """The quote with a misspelled known word put right ("febuary" → "february").
+def respelled(quote: str, words: list[str], cutoff: float = 0.8, shortest: int = 4) -> str:
+    """The quote with a misspelled word put right ("febuary" → "february").
 
-    The model read the value and quoted the brand's words for it; the checks below look for the
-    exact word, which a typo hides. Only a word of four letters or more that is close to one of
-    ``names`` and is not itself one is changed, so a different month or language still reads as
-    itself and still contradicts the model.
+    The model read a value and quoted the brand's words for it; the checks below look for the
+    exact word, which a typo hides. ``words`` are the names of the value the model read, so a
+    typo is only ever repaired toward that value: a different month, language or format in the
+    quote still reads as itself and still contradicts the model. A word that is a real word of
+    its own (``NOT_TYPOS``) is never changed.
     """
 
     def fix(match: re.Match) -> str:
         word = match[0].casefold()
-        if len(word) < 4 or word in names:
+        if len(word) < shortest or word in words or word in NOT_TYPOS:
             return match[0]
-        close = get_close_matches(word, names, n=1, cutoff=0.8)
+        close = get_close_matches(word, words, n=1, cutoff=cutoff)
         return close[0] if close else match[0]
 
-    return re.sub(r"[^\W\d_]+", fix, quote)
+    return re.sub(r"[^\W\d_]+", fix, quote) if words else quote
+
+
+def format_respelled(quote: str, code: str) -> str:
+    """A format word is short and has close neighbours ("shirt", "sport"), so it takes a nearer
+    match and a longer word than a month or a language."""
+    return respelled(quote, FORMAT_WORDS.get(code, []), cutoff=0.85, shortest=5)
 
 
 def in_message(quote: str, message: str) -> bool:
@@ -386,7 +373,7 @@ def valid_package(
         if not in_message(quote, package.quote) or not affirmative_evidence(quote, message):
             return None
         code, quantity = item.format, item.quantity
-        quote = respelled(quote, FORMAT_NAMES)
+        quote = format_respelled(quote, code)
         counts = item_counts(quote, code)
         if code == "instagram_story" and code not in rates and "stories_set_of_three" in rates:
             if quantity % 3 or counts != {quantity}:
@@ -399,7 +386,7 @@ def valid_package(
                 return None
         elif counts != {quantity} and not any(
             any(quantity == value for value, _ in stated_counts(text).get(code, ()))
-            for text in (quote, respelled(package.quote, FORMAT_NAMES))
+            for text in (quote, format_respelled(package.quote, code))
         ):
             return None
         if code not in rates or code in items:
@@ -495,7 +482,7 @@ def valid_date(
     """A date the quote really states. A day the calendar lacks comes back as an issue."""
     if not affirmative_evidence(read.quote, message):
         return None, None
-    quote = respelled(normalize(read.quote), MONTH_NAMES)
+    quote = respelled(normalize(read.quote), MONTH_NAMES.get(read.month, []))
     numbers = {int(n) for n in re.findall(r"[0-9]+", quote)}
     names_month = bool(re.search(rf"\b(?:{MONTH_WORDS[read.month]})\b\.?", quote)) or (
         read.month in numbers and len(numbers) >= 2
@@ -552,8 +539,14 @@ def valid_language(read: ReadLanguage, message: str) -> tuple[str | None, FieldI
     """
     if not affirmative_evidence(read.quote, message):
         return None, None
-    named = named_languages(respelled(read.quote, LANGUAGE_NAMES))
     model_code = language_code(read.code)
+    # A typo is repaired toward the language the model read. Only when the quote then names no
+    # language at all is it tried against the others: "in portugese" read as English is still
+    # Portuguese, and the brand hears why it can't be quoted.
+    named = named_languages(respelled(read.quote, LANGUAGE_NAMES.get(model_code, [])))
+    if not named:
+        every = sorted({name for names in LANGUAGE_NAMES.values() for name in names})
+        named = named_languages(respelled(read.quote, every))
     if len(named) == 1:
         code = next(iter(named))
     elif model_code in named:

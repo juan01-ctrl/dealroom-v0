@@ -77,6 +77,46 @@ def test_misspelled_formats_are_the_formats_the_model_read():
     ]
 
 
+def test_a_real_word_near_a_format_word_is_not_that_format():
+    """Audit: "3 stores" was repaired to "3 stories" and accepted as a Stories set."""
+    message = "We'd love content shown in our 3 stores, plus a reel."
+    reading = read(
+        {
+            "package": {
+                "quote": "content shown in our 3 stores, plus a reel",
+                "items": [
+                    {"format": "instagram_story", "quantity": 3, "quote": "3 stores"},
+                    {"format": "instagram_reel", "quantity": 1, "quote": "a reel"},
+                ],
+            }
+        },
+        message,
+    )
+    assert reading.deliverables is None and "package" in reading.dropped
+    for words, code in (("2 shots", "youtube_short"), ("2 shirts", "youtube_short")):
+        reading = read(
+            {"package": {"quote": words, "items": [{"format": code, "quantity": 2, "quote": words}]}},
+            f"We need {words} of the product.",
+            TOMAS,
+        )
+        assert reading.deliverables is None, words
+
+
+def test_a_typo_is_only_repaired_toward_what_the_model_read():
+    from app.challenge.reader import LANGUAGE_NAMES, MONTH_NAMES, respelled
+
+    assert respelled("a deep trench", LANGUAGE_NAMES["fr"]) == "a deep trench"
+    assert respelled("on martes 20", MONTH_NAMES[3]) == "on martes 20"
+    assert respelled("with the mayor on the 20th", MONTH_NAMES[5]) == "with the mayor on the 20th"
+    # Another language in the quote is left alone, so it cannot be turned into the model's.
+    assert respelled("in Germany, in englsh", LANGUAGE_NAMES["en"]) == "in Germany, in english"
+    reading = read(
+        {"content_language": {"code": "en", "quote": "in Germany, in English"}},
+        "We launch in Germany, in English.",
+    )
+    assert reading.content_language == "en"
+
+
 def test_the_package_on_the_table_restated_needs_no_quote():
     """C8: the model answered "2 Shorts" with a placeholder quote and was dropped, so the
     grammar's wrong edit stood alone."""
