@@ -9,7 +9,7 @@ COPY frontend/src src
 RUN npm run build
 
 FROM ghcr.io/astral-sh/uv:0.10.12 AS uv
-FROM python:3.12-slim
+FROM python:3.15-slim
 COPY --from=uv /uv /uvx /usr/local/bin/
 WORKDIR /app
 ENV PYTHONUNBUFFERED=1 UV_PYTHON_DOWNLOADS=never PATH="/app/.venv/bin:$PATH" STATIC_DIR=/app/static
