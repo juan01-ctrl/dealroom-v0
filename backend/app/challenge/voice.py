@@ -938,12 +938,16 @@ class Voice:
             f"Son {self.usd(abs(difference))} {'más' if more else 'menos'} que el acuerdo vigente de {self.usd(agreed)}.",
         )
 
+    def format_options(self, offered) -> str:
+        """The creator's formats as a choice: "a YouTube Short, a Twitch mention or …"."""
+        return self.package([{"code": code, "quantity": 1} for code in offered]).replace(
+            self.pick(" and ", " y "), self.pick(" or ", " o ")
+        )
+
     def format_menu(self, offered, *, elsewhere=()) -> str:
         """What the creator sells, so a brand that can't name a format isn't asked blind again.
         ``elsewhere``: platforms the brief named where the creator sells nothing."""
-        menu = self.package([{"code": code, "quantity": 1} for code in offered]).replace(
-            self.pick(" and ", " y "), self.pick(" or ", " o ")
-        )
+        menu = self.format_options(offered)
         if elsewhere:
             names = self.pick(" or ", " ni ").join(elsewhere)
             return self.pick(
@@ -1553,9 +1557,7 @@ class Voice:
 
     def which_format_meant(self, words: str, offered) -> str:
         """The brand named an item in words that fit more than one format: ask with the options."""
-        menu = self.package([{"code": code, "quantity": 1} for code in offered]).replace(
-            self.pick(" and ", " y "), self.pick(" or ", " o ")
-        )
+        menu = self.format_options(offered)
         return self.pick(
             f"By “{words}”, which format do you mean: {menu}?",
             f"Con “{words}”, ¿a qué formato se refieren: {menu}?",

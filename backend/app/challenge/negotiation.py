@@ -3125,6 +3125,24 @@ def question_answer(question, voice, quote, tool_answers, source, reply, sentenc
     )
 
 
+def formats_listed_once(answers: str, reply: str, voice: Voice) -> str:
+    """The answers without a sentence that lists the creator's formats, when the reply's own ask
+    already lists them ("Tomás's formats are …" and then "He offers …", live 2026-12-16).
+
+    Only the answer about to be added is trimmed, and only against the menu the reply already
+    holds: no sentence of the reply itself is ever removed.
+    """
+    offered = list(voice.policy.get("rates") or {})
+    if not answers or not offered or voice.format_options(offered) not in (reply or ""):
+        return answers
+    labels = [
+        name.casefold() for names in LABELS["es" if voice.es else "en"].values() for name in names[:2]
+    ]
+    return " ".join(
+        part for part in SENTENCE.split(answers) if sum(label in part.casefold() for label in labels) < 2
+    )
+
+
 def quote_answers(reply: str, topics, voice: Voice, quote, source: str) -> str:
     """Answer each question about what the offer covers from the quote, once."""
     for topic in dict.fromkeys(topics):
@@ -3286,8 +3304,7 @@ def cover_questions(
             other = True
             noted.append(text)
             others.append(text)
-    if working_answers:
-        answers = " ".join(working_answers)
+    if answers := formats_listed_once(" ".join(working_answers), reply, voice):
         reply = before_closing(reply, answers, voice) if reply else answers
     reply = quote_answers(reply, quote_topics, voice, quote, source)
     if count_reply:
@@ -3396,25 +3413,13 @@ def finish_reply(outcome, prior, source, model_reading, intent, voice) -> None:
     offered = list(voice.policy.get("rates") or {})
     asking = sheet.get("status") == "clarifying" and not (sheet.get("terms") or {}).get("deliverables")
     if unclear and offered and asking and unclear not in reply:
+        # The question carries the options: the menu sentence before it would list them twice.
+        reply = " ".join(reply.replace(voice.format_menu(offered), "").split())
         reply = f"{reply} {voice.which_format_meant(unclear, offered)}"
     new_notes = [note for note in model_reading.brief_notes if note not in (prior.brief_notes or [])]
     if new_notes and sheet.get("status") == "quoted" and voice.brief_noted() not in reply:
         reply = f"{voice.brief_noted()} {reply}"
-    outcome["reply"] = one_format_menu(reply, voice)
-
-
-def one_format_menu(reply: str, voice) -> str:
-    """Drop a second sentence that lists the creator's formats: the ask already named them and
-    an answer about what the creator offers named them again (live, 2026-12-16)."""
-    labels = [names[0].casefold() for names in LABELS["es" if voice.es else "en"].values()]
-    kept, listed = [], False
-    for part in SENTENCE.split(reply):
-        lists = sum(label in part.casefold() for label in labels) >= 3
-        if lists and listed and "?" not in part:
-            continue
-        listed = listed or lists
-        kept.append(part)
-    return " ".join(kept)
+    outcome["reply"] = reply
 
 
 PRICE_PRESSURE = {"counter", "pushback", "final_offer", "decline_price"}

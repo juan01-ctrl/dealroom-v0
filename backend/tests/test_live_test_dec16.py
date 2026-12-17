@@ -620,6 +620,7 @@ def test_an_item_named_in_unclear_words_is_asked_about_by_name():
     reading = VIDEO_THING | {"unclear_item_quote": "the video thing"}
     _, second = talk("tomas", (NEXO, None), ("Let's go with the video thing, around 3k.", reading))
     assert "By “the video thing”, which format do you mean" in second["reply"]
+    assert second["reply"].count("a dedicated YouTube video") == 1, second["reply"]
     assert "a YouTube integration" in second["reply"] and "a dedicated YouTube video" in second["reply"]
 
 
@@ -748,18 +749,44 @@ def test_a_deal_with_no_ceiling_under_the_offer_still_closes():
     assert second.get("accept")
 
 
-def test_the_formats_are_listed_once():
-    from app.challenge.negotiation import one_format_menu
-    from app.challenge.voice import Voice
+SUGGEST = "What would you suggest?"
+OFFERS = (
+    "He offers YouTube Short, Twitch mention, YouTube integration and dedicated YouTube video. "
+    "His content is Tech & gaming."
+)
 
-    reply = (
-        "Could you confirm which deliverables you need? Tomás's formats are a YouTube Short, a "
-        "Twitch mention, a YouTube integration or a dedicated YouTube video. He offers YouTube "
-        "Short, Twitch mention, YouTube integration and dedicated YouTube video. His content is "
-        "Tech & gaming."
-    )
-    once = one_format_menu(reply, Voice(PROFILES["tomas"], "en"))
-    assert "He offers" not in once and "Tomás's formats are" in once and "Tech & gaming" in once
+
+def test_the_formats_are_listed_once():
+    """C8: the ask named Tomás's formats and the answer about what he offers named them again."""
+    reading = {
+        "act": "question",
+        "question_quotes": [SUGGEST],
+        "question_topics": ["creator"],
+        "open_questions": [SUGGEST],
+        "answers": [(SUGGEST, OFFERS)],
+    }
+    (first,) = talk("tomas", (NEXO, reading))
+    reply = first["reply"]
+    assert "Tomás's formats are" in reply and "He offers" not in reply, reply
+    assert "His content is Tech & gaming." in reply
+
+
+def test_an_answer_that_lists_formats_never_costs_the_reply_its_price():
+    """Audit: the first fix filtered the finished reply and could drop the sentence with the
+    price, which names the package's formats too."""
+    asked = "Which formats does Lucía do?"
+    offers = "She offers Instagram Reel, set of 3 Instagram Stories and TikTok video."
+    reading = {
+        "act": "question",
+        "question_quotes": [asked],
+        "question_topics": ["creator"],
+        "open_questions": [asked],
+        "answers": [(asked, offers)],
+    }
+    first, second = talk("lucia", (PEAKFORM, None), (f"Thanks! {asked}", reading))
+    assert "USD 2,650" in first["reply"]
+    assert offers in second["reply"], second["reply"]
+    assert second["sheet"]["quote"]["total"] == first["sheet"]["quote"]["total"]
 
 
 # --- The lead speaks as the manager and claims nothing (C6, C7) -----------------------------
