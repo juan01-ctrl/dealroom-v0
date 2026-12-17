@@ -1,6 +1,6 @@
 # One image for the hosted deploy: the built frontend plus the backend.
 # Build context is the repository root (see render.yaml).
-FROM node:22-alpine AS web
+FROM node:25-alpine AS web
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci --no-audit --no-fund
