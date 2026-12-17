@@ -109,6 +109,31 @@ CLAUDE_GUIDANCE_KEYWORDS = frozenset(
 )
 
 
+def required_defaults(schema: dict) -> dict:
+    """The schema with every field that has a concrete default listed as required.
+
+    Claude compiles a JSON schema into a grammar, and each optional field roughly doubles part of
+    its state space: past an internal size the request fails with 400 "Schema is too complex"
+    (live, 2026-12-17: every read failed and the grammar ran alone). A field with a concrete
+    default (an empty list, "business", False) loses nothing by being required: the model writes
+    the default. Fields that accept null stay optional. Parsing still accepts them absent."""
+    if isinstance(schema, list):
+        return [required_defaults(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    result = {key: required_defaults(item) for key, item in schema.items()}
+    properties = result.get("properties")
+    if isinstance(properties, dict):
+        defaulted = [
+            name
+            for name, spec in properties.items()
+            if isinstance(spec, dict)
+            and not any(option.get("type") == "null" for option in spec.get("anyOf", ()))
+        ]
+        result["required"] = list(dict.fromkeys([*result.get("required", []), *defaulted]))
+    return result
+
+
 def claude_schema(value):
     if isinstance(value, list):
         return [claude_schema(item) for item in value]
@@ -674,6 +699,7 @@ def model_reader(client, provider, model, *, local_url=None, api_key=None):
 
     call = structured_caller(client, provider, model, local_url=local_url, api_key=api_key)
     schema = TurnRead.model_json_schema()
+    claude_reader_schema = required_defaults(schema)
 
     async def read(context: dict) -> dict:
         if provider == "local":
@@ -702,7 +728,7 @@ def model_reader(client, provider, model, *, local_url=None, api_key=None):
             },
             ensure_ascii=False,
         )
-        return await call(READER_SYSTEM, prompt, schema, CLAUDE_OUTPUT_TOKENS)
+        return await call(READER_SYSTEM, prompt, claude_reader_schema, CLAUDE_OUTPUT_TOKENS)
 
     return read
 
