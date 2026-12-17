@@ -1,87 +1,34 @@
+import type { components } from "./api.generated";
 import type { Agreement, Creator, DealTerms, Frame, Snapshot } from "./chat-state";
 import { ApiError, friendlyError } from "./errors.ts";
 
 export { ApiError };
 
-type Action = { conversation_id: string; action_id: string };
-export type InboxItem = {
-  id: string; brand_name: string; state: string;
-  amount?: string | null; amount_kind?: "agreed" | "offer" | "brand" | null; product_only?: boolean; score?: number;
-  last_activity_at?: string | null;
-  /** The failed turn the creator can retry from the inbox. */
-  retry_action_id?: string | null;
-};
-type Outreach = { creator_id: string; brand_name: string; message: string };
+type Schema = components["schemas"];
+type OptionalFields<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>;
+type Action = Schema["Action"];
+type Outreach = Schema["NewChat"];
 
+export type InboxItem = OptionalFields<Schema["InboxView"], "amount" | "product_only" | "score">;
 /** Live stream state: connected, retrying after a drop, or still down after several retries. */
 export type Connection = "live" | "reconnecting" | "lost";
 export const LOST_AFTER = 5;
 
-export type ApprovalChoice = "approve" | "reject" | "instruct";
-export type Approval = {
-  id: string;
-  revision: number;
-  conversation_id: string;
-  brand_name: string;
-  candidate: { amount: string; terms: DealTerms } | {
-    publication_date: string;
-    content_language: "es" | "en";
-    category: string;
-    product: string;
-    amount: string;
-    payment_days: number;
-    organic_only: true;
-    no_exclusivity: true;
-  };
-  source: string;
-  reasons: string[];
-  created_at?: string;
-  expires_at: string;
-  action: "offer" | "close";
-  guidance_prompt: string | null;
+export type ApprovalChoice = Schema["DecisionInput"]["action"];
+export type Approval = Omit<OptionalFields<Schema["PendingApproval"], "created_at">, "candidate"> & {
+  candidate: (Omit<OptionalFields<Schema["ScopedOffer"], "reasons">, "terms"> & { terms: DealTerms }) | Schema["DedicatedOffer"];
 };
-
-type RightsPolicy = { percentage: number; maximum_days: number };
-
-export type Settings = {
-  rates: Record<string, [string, string]>;
-  paid_usage: RightsPolicy;
-  exclusivity: RightsPolicy;
-  bundle: { minimum_units: number; maximum_discount_percentage: number } | null;
-  maximum_net_days: number;
-  content_languages: ("en" | "es")[];
-  blocked_categories: string[];
-  needs_approval: string[];
-  minimum_lead_days: number;
-  content_after_license?: string;
-  voice: { tone: "warm" | "direct"; length: "concise" | "standard"; emoji: boolean; note: string };
-};
-export type SettingsView = {
-  creator_id: string;
-  version: number;
+export type Settings = OptionalFields<Schema["Settings"], "content_after_license">;
+export type SettingsView = Omit<Schema["SettingsView"], "settings" | "blocked_category_options" | "approval_options"> & {
   settings: Settings;
-  blocked_category_options: string[];
-  approval_options: string[];
-  active_deals?: { category: string; brand: string; start_date?: string | null; end_date?: string | null }[];
+  blocked_category_options: NonNullable<Schema["SettingsView"]["blocked_category_options"]>;
+  approval_options: NonNullable<Schema["SettingsView"]["approval_options"]>;
 };
 export type Outcomes = {
-  deals: (Agreement & { brand_name: string })[];
-  summary: {
-    contracted_cash: string; comparable_count: number; excluded_count: number; weighted_ratio: string | null;
-    cash_uplift?: string | null; cash_uplift_count?: number;
-  };
+  deals: (Agreement & Pick<Schema["DealOutcome"], "brand_name">)[];
+  summary: OptionalFields<Schema["OutcomeSummary"], "cash_uplift_count">;
 };
-export type Activity = {
-  id: number;
-  type: "filtered" | "countered" | "escalated" | "closed" | "declined" | "cancel_requested" | "question";
-  conversation_id: string;
-  brand_name: string;
-  created_at: string | null;
-  amount?: string | null;
-  category?: string | null;
-  /** A brand question the agent could not answer and noted for the creator. */
-  note?: string | null;
-};
+export type Activity = Schema["ActivityItem"];
 
 export type NegotiationApi = {
   creators: () => Promise<Creator[]>;
@@ -115,7 +62,7 @@ async function within<T>(fetcher: Fetcher, path: string, init: RequestInit, dead
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), deadline);
   try {
-    const response = await fetcher("/api" + path, { ...init, signal: controller.signal });
+    const response = await fetcher(`/api${path}`, { ...init, signal: controller.signal });
     // Headers can arrive long before the body. Keep the signal live through decoding.
     if (!response.ok) {
       const problem = await response.json().catch((error) => {
@@ -174,14 +121,14 @@ export const api: NegotiationApi = {
   outcomes: (creator) => request(`/creators/${creator}/outcomes`, undefined, undefined, creator),
   activity: (creator) => request(`/creators/${creator}/activity`, undefined, undefined, creator),
   decide: (creator, approval, action, key, instruction) => request(
-    `/creators/${creator}/approvals/${approval.id}/decision`, { action, revision: approval.revision, instruction }, key, creator,
+    `/creators/${creator}/approvals/${approval.id}/decision`, { action, revision: approval.revision, instruction } satisfies Schema["DecisionInput"], key, creator,
   ),
   snapshot: (id) => request(`/conversations/${id}`),
   start: (outreach, key) => request("/conversations", outreach, key),
-  reply: (id, message, key) => request(`/conversations/${id}/messages`, { message }, key),
-  confirm: (id, offer, key) => request(`/conversations/${id}/confirm`, { offer_id: offer }, key, "brand"),
-  requestScope: (id, offer, key) => request(`/conversations/${id}/scope-alternative`, { offer_id: offer }, key, "brand"),
-  firmOffer: (id, revision, key) => request(`/conversations/${id}/firm-offer`, { revision_id: revision }, key, "brand"),
+  reply: (id, message, key) => request(`/conversations/${id}/messages`, { message } satisfies Schema["NewMessage"], key),
+  confirm: (id, offer, key) => request(`/conversations/${id}/confirm`, { offer_id: offer } satisfies Schema["ConfirmInput"], key, "brand"),
+  requestScope: (id, offer, key) => request(`/conversations/${id}/scope-alternative`, { offer_id: offer } satisfies Schema["ConfirmInput"], key, "brand"),
+  firmOffer: (id, revision, key) => request(`/conversations/${id}/firm-offer`, { revision_id: revision } satisfies Schema["FirmOfferInput"], key, "brand"),
   retry: (id, action, key) => request(`/conversations/${id}/actions/${action}/retry`, undefined, key),
   watch: (snapshot, publish, status) => {
     const target = snapshot.pending_action_id;

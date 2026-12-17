@@ -73,6 +73,7 @@ export function ApprovalQueue({ creator, client, onOpen, onDecided, refreshKey =
     return () => { currentRead.current += 1; };
   }, [refresh]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Only an inbox refresh tick triggers this read.
   useEffect(() => {
     if (refreshKey && !busy) void refresh();
     // Only the inbox's tick re-reads here; a decision in flight re-reads when it ends.

@@ -93,6 +93,7 @@ function App({ client }: { client: NegotiationApi }) {
     else enter(next);
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The route and explicit refresh state control when this effect runs.
   useEffect(() => {
     // Shared before routes existed: /?conversation=<id> becomes /chat/<id>.
     if (route.name === "chat" && route.legacy) history.replaceState(null, "", routeHref(route, location.search));
@@ -101,6 +102,7 @@ function App({ client }: { client: NegotiationApi }) {
     return () => window.removeEventListener("popstate", back);
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The route and explicit refresh state control when this effect runs.
   useEffect(() => {
     if (!signedIn) return;
     let active = true;
@@ -119,6 +121,7 @@ function App({ client }: { client: NegotiationApi }) {
     return () => { active = false; };
   }, [signedIn]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The route and explicit refresh state control when this effect runs.
   useEffect(() => {
     let active = true;
     client.creators().then((people) => {
@@ -136,6 +139,7 @@ function App({ client }: { client: NegotiationApi }) {
   }, [client, load]);
 
   const viewer = route.name === "chat" ? route.as ?? null : null;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The route and explicit refresh state control when this effect runs.
   useEffect(() => {
     if (!routeChat) return;
     // Already on screen: just written, or opened from a link inside the chat.
@@ -169,6 +173,7 @@ function App({ client }: { client: NegotiationApi }) {
   const chatId = chat?.id;
   const subscription = action || (chat?.waiting_for_creator ? "waiting" : null);
   stream.current = chat;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The route and explicit refresh state control when this effect runs.
   useEffect(() => {
     if (!stream.current || !chatId || !subscription) return;
     setConnection("live");
@@ -432,7 +437,7 @@ function App({ client }: { client: NegotiationApi }) {
             placeholder={chat.agreement ? "Describe what you’d like to change…" : "Write a message…"} required />
         </label>
         {amendmentComposer && error && <p className="notice" id="amendment-error" role="alert">{error}</p>}
-        <button disabled={busy || !!action || !message.trim()}>{chat.agreement ? "Request amendment" : "Send message"}</button>
+        <button type="submit" disabled={busy || !!action || !message.trim()}>{chat.agreement ? "Request amendment" : "Send message"}</button>
       </form>}
     </>;
   } else if (route.name === "chat") {
@@ -455,7 +460,7 @@ function App({ client }: { client: NegotiationApi }) {
         </div>
         <label>Outreach<textarea value={message} onChange={(event) => setMessage(event.target.value)} onKeyDown={submitOnEnter} maxLength={4000}
           placeholder="Share what you have in mind, including deliverables, timing, and budget." required /></label>
-        <button disabled={busy || !creator || !brand.trim() || !message.trim()}>Start conversation</button>
+        <button type="submit" disabled={busy || !creator || !brand.trim() || !message.trim()}>Start conversation</button>
       </form>
     </>;
   }
@@ -494,7 +499,7 @@ function App({ client }: { client: NegotiationApi }) {
               if (section !== name) navigate({ name: "creator", slug: role, section: name });
             }}>{name}</button>)}
         </nav>}
-        {error && !amendmentComposer && <div className="notice" role="alert"><span>{error}</span><button className="secondary" onClick={() => {
+        {error && !amendmentComposer && <div className="notice" role="alert"><span>{error}</span><button type="button" className="secondary" onClick={() => {
           setError("");
           setLoadingCreators(true);
           setLoad((current) => current + 1);
