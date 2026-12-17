@@ -1858,6 +1858,87 @@ def preserve_queried_rights(source, model, patch, unresolved, issues):
                     patch.pop(key)
 
 
+def reconcile_usage_confirmation(source, previous, base, patch, unresolved, issues):
+    """Settle or discard a pending usage interpretation after one follow-up."""
+    unconfirmed = issues.get("paid_usage_days")
+    if (
+        unconfirmed
+        and unconfirmed.reason == "unconfirmed_reading"
+        and unconfirmed.value
+        and int(unconfirmed.value) == (base.get("paid_usage_days") or 0)
+    ):
+        # The model read the period the deal already has: there is nothing to confirm.
+        issues.pop("paid_usage_days")
+        unresolved.discard("paid_usage_days")
+    settled: set[str] = set()
+    confirming = previous.field_issues.get("paid_usage_days")
+    if (
+        confirming
+        and confirming.reason == "unconfirmed_reading"
+        and confirming.value
+        and "paid_usage_days" not in patch
+    ):
+        if confirms(source):
+            # "60 days of paid usage, right?" "Yes.": the model's reading, now the brand's.
+            patch["paid_usage_days"] = (int(confirming.value), source)
+            if not base.get("usage_channel") and "usage_channel" not in patch:
+                patch["usage_channel"] = ("direct", source)
+            unresolved.discard("paid_usage_days")
+        elif "paid_usage_days" not in issues:
+            # Asked once and the brand moved on without a yes: the reading is dropped and the
+            # period on the deal stands. Asking again every turn would stall the negotiation.
+            settled.add("paid_usage_days")
+    return settled
+
+
+def apply_short_answers(source, previous, patch, unresolved):
+    """Corroborate a bare language or duration against the outstanding question."""
+    if (
+        previous.terms.deliverables
+        and not previous.terms.content_language
+        and not chat_language(source)
+        and ("content_language" not in patch and "content_language" not in unresolved)
+    ):
+        # The agent asked for the language and the brand answers "English, March 10": a bare
+        # language name is the answer, unless it describes the audience or the market.
+        named = {
+            ("es" if word.casefold().startswith(("span", "esp", "cast")) else "en"): word
+            for word in re.findall(
+                r"\b(English|Spanish|ingl[eé]s|espa[ñn]ol|castellano)\b"
+                r"(?![- ]?(?:speaking|speakers|audience|market|subtitles|captions|hablante))",
+                source,
+                re.IGNORECASE,
+            )
+        }
+        if len(named) == 1:
+            code, word = next(iter(named.items()))
+            patch["content_language"] = (code, word)
+    asked = set(previous.unresolved) & {"paid_usage_days", "exclusivity_days"}
+    if len(asked) == 1 and not (asked & (patch.keys() | unresolved)):
+        # The agent asked for one period and the brand answers "60 days": that is the answer.
+        field = next(iter(asked))
+        periods = {
+            int(match[1]): match
+            for match in re.finditer(
+                r"\b([0-9]{1,4})\s*[- ]?\s*(?:days?|d[ií]as)\b", source, re.IGNORECASE
+            )
+        }
+        if len(periods) == 1 and "payment_days" not in patch:
+            days, match = next(iter(periods.items()))
+            if days <= MAX_RIGHTS_DAYS:
+                patch[field] = (days, match.group(0))
+
+
+def discard_unsupported_amount(source, patch):
+    """Remove an unsupported amount together with any dependent noncash reset."""
+    if candidate := patch.get("brand_amount"):
+        value, quote = candidate
+        if value and not supports_amount(source, value, quote):
+            patch.pop("brand_amount")
+            if patch.get("noncash_description") == (None, quote):
+                patch.pop("noncash_description")
+
+
 def read_turn(
     source: str,
     source_id: int,
@@ -1966,77 +2047,12 @@ def read_turn(
         reconcile_counts(source, previous, model_reading, patch, unresolved, issues)
         if previous.quote and model_reading and model_reading.act == "question":
             preserve_queried_rights(source, model_reading, patch, unresolved, issues)
-    unconfirmed = issues.get("paid_usage_days")
-    if (
-        unconfirmed
-        and unconfirmed.reason == "unconfirmed_reading"
-        and unconfirmed.value
-        and int(unconfirmed.value) == (base.get("paid_usage_days") or 0)
-    ):
-        # The model read the period the deal already has: there is nothing to confirm.
-        issues.pop("paid_usage_days")
-        unresolved.discard("paid_usage_days")
-    settled: set[str] = set()
-    confirming = previous.field_issues.get("paid_usage_days")
-    if (
-        confirming
-        and confirming.reason == "unconfirmed_reading"
-        and confirming.value
-        and "paid_usage_days" not in patch
-    ):
-        if confirms(source):
-            # "60 days of paid usage, right?" "Yes.": the model's reading, now the brand's.
-            patch["paid_usage_days"] = (int(confirming.value), source)
-            if not base.get("usage_channel") and "usage_channel" not in patch:
-                patch["usage_channel"] = ("direct", source)
-            unresolved.discard("paid_usage_days")
-        elif "paid_usage_days" not in issues:
-            # Asked once and the brand moved on without a yes: the reading is dropped and the
-            # period on the deal stands. Asking again every turn would stall the negotiation.
-            settled.add("paid_usage_days")
+    settled = reconcile_usage_confirmation(source, previous, base, patch, unresolved, issues)
     zero_budget = read_budget(source, previous, patch, unresolved, ours, said_before, model_reading)
     judged = None if scope_request or previous.pending("confirm_package") else model_reading
     off_deal, zero_budget = model_judges_money(patch, unresolved, judged, previous, zero_budget)
-    if candidate := patch.get("brand_amount"):
-        value, quote = candidate
-        if value and not supports_amount(source, value, quote):
-            patch.pop("brand_amount")
-            if patch.get("noncash_description") == (None, quote):
-                patch.pop("noncash_description")
-    if (
-        previous.terms.deliverables
-        and not previous.terms.content_language
-        and not chat_language(source)
-        and ("content_language" not in patch and "content_language" not in unresolved)
-    ):
-        # The agent asked for the language and the brand answers "English, March 10": a bare
-        # language name is the answer, unless it describes the audience or the market.
-        named = {
-            ("es" if word.casefold().startswith(("span", "esp", "cast")) else "en"): word
-            for word in re.findall(
-                r"\b(English|Spanish|ingl[eé]s|espa[ñn]ol|castellano)\b"
-                r"(?![- ]?(?:speaking|speakers|audience|market|subtitles|captions|hablante))",
-                source,
-                re.IGNORECASE,
-            )
-        }
-        if len(named) == 1:
-            code, word = next(iter(named.items()))
-            patch["content_language"] = (code, word)
-    asked = set(previous.unresolved) & {"paid_usage_days", "exclusivity_days"}
-    if len(asked) == 1 and not (asked & (patch.keys() | unresolved)):
-        # The agent asked for one period and the brand answers "60 days": that is the answer.
-        field = next(iter(asked))
-        periods = {
-            int(match[1]): match
-            for match in re.finditer(
-                r"\b([0-9]{1,4})\s*[- ]?\s*(?:days?|d[ií]as)\b", source, re.IGNORECASE
-            )
-        }
-        if len(periods) == 1 and "payment_days" not in patch:
-            days, match = next(iter(periods.items()))
-            if days <= MAX_RIGHTS_DAYS:
-                patch[field] = (days, match.group(0))
+    discard_unsupported_amount(source, patch)
+    apply_short_answers(source, previous, patch, unresolved)
     if scope_request:
         selected = Terms.model_validate(scope_request["terms"]).model_dump(mode="json")
         patch = {field: (value, source) for field, value in selected.items() if base.get(field) != value}
