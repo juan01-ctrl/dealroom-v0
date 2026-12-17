@@ -220,6 +220,74 @@ def guidance_prices(instruction: str) -> list[str]:
     return found
 
 
+# "Ask them to…", "can you tell them that…", "pediles que…": what the creator wants put to the
+# brand. ``say`` when the creator states something ("tell them that the date is too close").
+_RELAY_VERBS = (
+    (
+        "en",
+        "ask",
+        r"^\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:ask|tell)\s+(?:them|the brand)\s+to\s+",
+    ),
+    (
+        "en",
+        "say",
+        r"^\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?tell\s+(?:them|the brand)\s+that\s+",
+    ),
+    ("es", "ask", r"^\s*(?:por favor,?\s+)?(?:ped[ií]les?|p[ií]deles|p[ií]danles)\s+que\s+"),
+    ("es", "say", r"^\s*(?:por favor,?\s+)?(?:dec[ií]les?|diles|d[ií]ganles)\s+que\s+"),
+)
+# Where the request ends and the creator's own stance or reason begins: "…, then I'm happy to
+# do it", "…because I'm away". That part is for the agent, never for the brand.
+_OWN_STANCE = (
+    r"(?:,\s*|\s+and\s+)then\b.*$|\s+(?:because|since|so that|porque|ya que)\b.*$"
+    r"|,\s*(?:ah[ií]|as[ií]|entonces)\b.*$|[.!?]\s+.*$"
+)
+_FIRST_PERSON = r"\b(?:i|i['’](?:m|ll|d|ve)|my|me|mine|myself|yo|mi|mis|m[ií][oa]s?|conmigo)\b"
+# What the creator would never want quoted to a brand: where their price stops.
+_PRIVATE_LIMIT = (
+    r"\b(?:floors?|minimum|at least|below|no less|lowest|pisos?|m[ií]nimo|menos de|por debajo)\b"
+    r"|\b(?:usd|d[oó]lares)\b|[$€£]"
+)
+
+
+class Condition(BaseModel):
+    """A request the creator asked to put to the brand: its words, how it was phrased and in
+    which language, so the reply can say it as a sentence of its own."""
+
+    text: str
+    verb: Literal["ask", "say"]
+    language: Literal["en", "es"]
+
+
+def creator_condition(instruction: str) -> Condition | None:
+    """A condition with no price that the creator asked to put to the brand, or None.
+
+    "Ask them to move it to mid-January and keep it in Spanish, then I'm happy to do it" is an
+    answer for the brand, not a price: asking the creator for a number sent the brand nothing.
+    Only the request itself is passed on. Whatever follows it (a reason, what the creator would
+    do then) is cut, and a request that still speaks in the first person, or names an amount or
+    a limit, is not relayed at all: the creator is asked again, as before.
+    """
+    text = instruction.strip()
+    if (
+        not 6 <= len(text) <= 240
+        or guidance_prices(text)
+        or re.search(_PRIVATE_LIMIT, text, re.IGNORECASE)
+    ):
+        return None
+    for language, verb, pattern in _RELAY_VERBS:
+        if asked := re.match(pattern, text, re.IGNORECASE):
+            break
+    else:
+        # "Maybe something a bit lower" is a thought about the price, for the agent alone.
+        return None
+    request = re.sub(_OWN_STANCE, "", text[asked.end() :], flags=re.IGNORECASE | re.DOTALL)
+    request = request.strip().rstrip(".!,;:")
+    if len(request) < 6 or re.search(_FIRST_PERSON, request, re.IGNORECASE):
+        return None
+    return Condition(text=request, verb=verb, language=language)
+
+
 def guidance_question(instruction: str, package: str) -> str:
     """One question back to the creator when their note does not name one price to send.
 

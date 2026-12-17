@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from .approval_policy import (
     DedicatedOffer,
     apply_guidance,
+    creator_condition,
     creator_fingerprint,
     guidance_question,
 )
@@ -198,6 +199,70 @@ QUESTIONS = {
         "paid_usage": "si necesitan derechos para pauta",
     },
 }
+
+
+def with_format_codes(raw: dict | None, rates: dict) -> dict | None:
+    """The model's reading with a format it named by its label put back as the rate code.
+
+    The reader is given ``code: label`` and asked for the code; some turns answer with the label
+    ("Instagram Reel"). It is the same format, so it is mapped rather than dropped.
+    """
+    items = ((raw or {}).get("package") or {}).get("items")
+    if not isinstance(items, list):
+        return raw
+    by_label = {
+        label.casefold(): code
+        for labels in LABELS.values()
+        for code, (singular, plural, *_) in labels.items()
+        if code in rates
+        for label in (singular, plural)
+    }
+    mapped = [
+        item
+        | {"format": by_label.get(str(item.get("format", "")).strip().casefold(), item.get("format"))}
+        if isinstance(item, dict)
+        else item
+        for item in items
+    ]
+    return raw | {"package": raw["package"] | {"items": mapped}}
+
+
+def retry_wait(error: Exception) -> float | None:
+    """Seconds to wait before reading again, or None when a second call cannot do better.
+
+    A timeout, a dropped connection and a server error are worth one more try at once. A rate
+    limit is worth it after the wait the provider asks for. A rejected request (400, 401, 403)
+    and an answer that is not the schema would fail the same way again.
+    """
+    if isinstance(error, TimeoutError | httpx.TransportError):
+        return 0.0
+    if not isinstance(error, httpx.HTTPStatusError):
+        return None
+    status = error.response.status_code
+    if status == 429:
+        try:
+            return max(0.0, float(error.response.headers.get("retry-after", 1)))
+        except ValueError:
+            return 1.0
+    return 0.0 if status >= 500 else None
+
+
+EVIDENCED_EARLIER = ("deliverables", "publication_date", "category", "content_language")
+
+
+def earlier_evidence(state: State, source_text: str) -> dict:
+    """The brand's earlier messages and the fields the deal still lacks (see validate_read)."""
+    terms = (state.get("previous_deal") or {}).get("terms") or {}
+    latest = current_message_text(source_text)
+    earlier = [
+        message["text"]
+        for message in state.get("transcript") or []
+        if message["role"] == "brand" and current_message_text(message["text"]) != latest
+    ]
+    return {
+        "earlier": "\n".join(earlier),
+        "missing": frozenset(field for field in EVIDENCED_EARLIER if not terms.get(field)),
+    }
 
 
 def reader_context(state: State, policy: dict, hint: str | None = None) -> dict:
@@ -409,16 +474,50 @@ class TurnGraph:
         if self.reader is None or remaining < 5:
             return None, 0.0, {"skipped": "no_reader" if self.reader is None else "no_time"}
         started = perf_counter()
-        try:
-            async with asyncio.timeout(min(INFERENCE_TIMEOUT_SECONDS, remaining)):
-                raw = await self.reader(reader_context(state, policy, hint))
-        except (TimeoutError, httpx.HTTPError, ValueError) as error:
-            logger.warning(
-                "Model read for %s unavailable (%s)", state.get("action_id"), type(error).__name__
-            )
-            return None, perf_counter() - started, {"error": type(error).__name__}
+        # One slow call must not cost the turn its reading: a hosted model answers in a few
+        # seconds, so it gets a short timeout and a second try inside the same budget.
+        limit = getattr(self.reader, "timeout_seconds", INFERENCE_TIMEOUT_SECONDS)
+        attempts = getattr(self.reader, "attempts", 1)
+        raw, tries = None, []
+
+        def gave_up(error: str) -> tuple:
+            failed = {"error": error, "attempts": len(tries), "tries": tries}
+            return None, perf_counter() - started, failed
+
+        for attempt in range(1, attempts + 1):
+            left = remaining - (perf_counter() - started)
+            if left < 5:
+                return gave_up("TimeoutError")
+            began = perf_counter()
+            try:
+                async with asyncio.timeout(min(limit, left)):
+                    raw = await self.reader(reader_context(state, policy, hint))
+                break
+            except (TimeoutError, httpx.HTTPError, ValueError) as error:
+                status = getattr(getattr(error, "response", None), "status_code", None)
+                tries.append(
+                    {
+                        "error": type(error).__name__,
+                        "status": status,
+                        "seconds": round(perf_counter() - began, 2),
+                    }
+                )
+                logger.warning(
+                    "Model read for %s unavailable (%s, status %s, attempt %s of %s)",
+                    state.get("action_id"),
+                    type(error).__name__,
+                    status,
+                    attempt,
+                    attempts,
+                )
+                wait = retry_wait(error)
+                left = remaining - (perf_counter() - started)
+                if attempt == attempts or wait is None or wait > left - 5:
+                    return gave_up(type(error).__name__)
+                if wait:
+                    await asyncio.sleep(wait)
         reading = self.checked_read(state, policy, source_text, raw)
-        returned = {"raw": raw}
+        returned = {"raw": raw} | ({"tries": tries} if tries else {})
         if reading is not None and reading.open_questions:
             reading.answers, returned["answers"] = await self.tool_answers(
                 state, policy, reading.open_questions, started, turn_language(state, raw)
@@ -461,12 +560,13 @@ class TurnGraph:
 
     def checked_read(self, state, policy, source_text, raw):
         reading = validate_read(
-            raw,
+            with_format_codes(raw, policy.get("rates", {})),
             source_text,
             policy.get("rates", {}),
             today=datetime.now(UTC).date(),
             current_items=((state.get("previous_deal") or {}).get("terms") or {}).get("deliverables"),
             trusted=getattr(self.reader, "mode", "always") == "always",
+            **earlier_evidence(state, source_text),
         )
         if reading is not None:
             reading.full_package = getattr(self.reader, "mode", "always") == "always"
@@ -870,6 +970,9 @@ class TurnGraph:
             )
             if candidate and not candidate.reasons:
                 return {"guided_offer": candidate.model_dump(mode="json")}
+            if candidate is None and creator_condition(decision["instruction"]):
+                # A condition and no price: it goes to the brand, not back to the creator.
+                return {}
         else:
             current = DedicatedOffer.model_validate(raw)
             candidate = apply_guidance(current, decision["instruction"])

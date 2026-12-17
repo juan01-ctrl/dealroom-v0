@@ -195,6 +195,11 @@ def answer_allowed(question: str, field: str) -> bool:
     topics = {
         "terms.filming": r"\b(?:shoot|films?|filming|outside|outdoors|graba\w*|estudio)\b",
         "terms.payment": r"\b(?:payment terms|net days|plazo de pago|condiciones de pago)\b",
+        "terms.revisions": (
+            r"\b(?:revisions?|rounds? of (?:edits?|changes|feedback)|how many (?:edits|changes)"
+            r"|revisi[oó]n(?:es)?|rondas? de (?:cambios|ajustes|correcciones)|correcciones"
+            r"|cu[aá]ntos cambios)\b"
+        ),
     }
     return field in topics and bool(re.search(topics[field], text))
 

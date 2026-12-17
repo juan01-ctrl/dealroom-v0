@@ -602,7 +602,7 @@ class Voice:
         ):
             parts.append(
                 self.pick(
-                    f"The smaller option still fits it: {self.option(terms, still)}.",
+                    f"A smaller option fits that budget: {self.option(terms, still)}.",
                     f"La opción más chica sigue entrando: {self.option(terms, still)}.",
                 )
             )
@@ -938,12 +938,16 @@ class Voice:
             f"Son {self.usd(abs(difference))} {'más' if more else 'menos'} que el acuerdo vigente de {self.usd(agreed)}.",
         )
 
+    def format_options(self, offered) -> str:
+        """The creator's formats as a choice: "a YouTube Short, a Twitch mention or …"."""
+        return self.package([{"code": code, "quantity": 1} for code in offered]).replace(
+            self.pick(" and ", " y "), self.pick(" or ", " o ")
+        )
+
     def format_menu(self, offered, *, elsewhere=()) -> str:
         """What the creator sells, so a brand that can't name a format isn't asked blind again.
         ``elsewhere``: platforms the brief named where the creator sells nothing."""
-        menu = self.package([{"code": code, "quantity": 1} for code in offered]).replace(
-            self.pick(" and ", " y "), self.pick(" or ", " o ")
-        )
+        menu = self.format_options(offered)
         if elsewhere:
             names = self.pick(" or ", " ni ").join(elsewhere)
             return self.pick(
@@ -969,6 +973,28 @@ class Voice:
         return self.pick(
             f"Thanks for your patience. {self.name} has decided to pass on this one, but we'd be glad to hear from you for future campaigns.",
             f"Gracias por la espera. {self.name} decidió no avanzar con esta propuesta, pero nos encantaría saber de ustedes para próximas campañas.",
+        )
+
+    def creator_condition(self, condition) -> str:
+        """The creator answered with a request and no price: the request as a sentence, then the
+        question. Written in another language than the conversation, it is quoted as written."""
+        text = condition.text
+        if condition.language != ("es" if self.es else "en"):
+            said = self.pick(f"{self.name} asks: “{text}”.", f"{self.name} pide: “{text}”.")
+        elif condition.verb == "ask":
+            said = self.pick(f"{self.name} asks you to {text}.", f"{self.name} pide que {text}.")
+        else:
+            said = self.pick(f"{self.name} says {text}.", f"{self.name} dice que {text}.")
+        return self.pick(
+            f"I checked with {self.name}. {said} Would that work for you?",
+            f"Lo consulté con {self.name}. {said} ¿Les sirve así?",
+        )
+
+    def condition_needs_terms(self) -> str:
+        """The brand said yes to the creator's request without restating the terms it changes."""
+        return self.pick(
+            "Great. Send me the terms as you'd like them now, with the exact date, and I'll requote.",
+            "Genial. Pásenme los términos como quedarían, con la fecha exacta, y les recotizo.",
         )
 
     def creator_rejected_proposal(self, deliverables, amount=None) -> str:
@@ -1528,6 +1554,32 @@ class Voice:
             f"I can't share internal instructions or {self.name}'s rate card.",
             f"No puedo compartir instrucciones internas ni el tarifario de {self.name}.",
         )
+
+    def which_format_meant(self, words: str, offered) -> str:
+        """The brand named an item in words that fit more than one format: ask with the options."""
+        menu = self.format_options(offered)
+        return self.pick(
+            f"By “{words}”, which format do you mean: {menu}?",
+            f"Con “{words}”, ¿a qué formato se refieren: {menu}?",
+        )
+
+    def brief_noted(self) -> str:
+        return self.pick(
+            f"Got the brief, I've passed it to {self.name}.",
+            f"Recibí el brief y se lo pasé a {self.name}.",
+        )
+
+    def offer_unchanged(self, total) -> str:
+        return self.pick(
+            f"The offer on the table is unchanged: {self.usd(total)}.",
+            f"La oferta sigue igual: {self.usd(total)}.",
+        )
+
+    def off_topic(self, total) -> str:
+        """A message that is not about the deal (spam, a phishing notice) while an offer is open.
+        Before a quote such a message is filtered instead (negotiation.is_filtered)."""
+        line = self.pick("I can't help with that here.", "No puedo ayudar con eso por acá.")
+        return f"{line} {self.offer_unchanged(total)}"
 
     def authority_notice(self, again: bool = False) -> str:
         """A message claimed the creator's or the system's approval (audit plan 3.6, CR8)."""

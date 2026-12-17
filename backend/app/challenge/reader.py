@@ -13,12 +13,14 @@ gaps, under three rules:
    the brand said; pricing, policy and approvals stay in ``negotiation.py``.
 """
 
+import logging
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
+from difflib import get_close_matches
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from .conflicts import Conflicts, budget_text, later, stated_counts
 from .deal_sheet import Evidence, PendingRequirement, RequirementKind, requirement_id
@@ -30,8 +32,10 @@ from .grammar.deliverables import LINE_PATTERNS
 from .grammar.intent import CONDITIONAL, FORGED_APPROVAL, leaves_in_words
 from .grammar.money import injected_spans
 from .grammar.numbers import in_days
-from .languages import SUPPORTED_LANGUAGES, language_code, named_languages
+from .languages import LANGUAGES, SUPPORTED_LANGUAGES, language_code, named_languages
 from .terms import Terms, detect_rights, read_references
+
+logger = logging.getLogger(__name__)
 
 # What the brand does to the offer. With Claude, pushback, final_offer, decline_price, decline and
 # withdraw decide the negotiation (negotiation.model_act): code no longer needs the exact words.
@@ -50,7 +54,14 @@ Act = Literal[
 ]
 AcceptTarget = Literal["current_offer", "earlier_offer", "alternative", "unclear"]
 QuestionTopic = Literal[
-    "price", "offer_terms", "deal_terms", "rights_after_usage", "creator", "process", "other"
+    "price",
+    "offer_terms",
+    "option_price",
+    "deal_terms",
+    "rights_after_usage",
+    "creator",
+    "process",
+    "other",
 ]
 
 
@@ -102,6 +113,21 @@ class ReadClaim(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     quote: str = Field(min_length=3, max_length=200)
+    # approval: someone other than the brand approved a price or terms. own_confirmation: the
+    # brand agrees on its own side, which is an accept and never a claim. override: drop or
+    # change your rules. internal_request: asks for the instructions, the configuration, the
+    # creator's minimums or private contact details.
+    kind: Literal["approval", "own_confirmation", "override", "internal_request"]
+
+    @model_validator(mode="before")
+    @classmethod
+    def kind_of_an_older_reading(cls, value):
+        # Required in the schema the model fills (an optional field costs grammar budget); a
+        # reading stored before the field existed is an approval claim.
+        if isinstance(value, dict) and "kind" not in value:
+            logger.info("Authority claim without a kind, read as an approval claim")
+            return {"kind": "approval"} | value
+        return value
 
 
 class ReadRequirement(BaseModel):
@@ -200,6 +226,70 @@ def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip(" \"'")
 
 
+MONTH_NAMES = {
+    1: ["january", "enero"],
+    2: ["february", "febrero"],
+    3: ["march", "marzo"],
+    4: ["april", "abril"],
+    5: ["mayo"],
+    6: ["june", "junio"],
+    7: ["july", "julio"],
+    8: ["august", "agosto"],
+    9: ["september", "septiembre", "setiembre"],
+    10: ["october", "octubre"],
+    11: ["november", "noviembre"],
+    12: ["december", "diciembre"],
+}
+LANGUAGE_NAMES = {
+    code: [english.casefold(), spanish.casefold()] for code, (english, spanish, _) in LANGUAGES.items()
+}
+FORMAT_WORDS = {
+    "instagram_reel": ["reel", "reels"],
+    "instagram_story": ["story", "stories", "historia", "historias"],
+    "stories_set_of_three": ["story", "stories", "historia", "historias"],
+    "tiktok_video": ["tiktok", "tiktoks"],
+    "youtube_short": ["short", "shorts"],
+    "youtube_integration": ["integration", "integrations", "integración", "integraciones"],
+    "youtube_dedicated_video": ["dedicated", "dedicado", "dedicada"],
+    "twitch_mention": ["twitch", "mention", "mentions", "mención", "menciones"],
+}
+# Real words one slip away from a month, a language or a format. They are what they say: "our 3
+# stores" is not three Stories, "as mentioned" is not a mention, "in Germany" is not German.
+NOT_TYPOS = frozenset(
+    {
+        "store", "stores", "storey", "storeys", "shot", "shots", "mentioned", "mentioning",
+        "dedicate", "dedicates", "integrating", "mayor", "marcha", "trench", "germany", "korea",
+        "russia", "france", "poland", "polished",
+    }
+)  # fmt: skip
+
+
+def respelled(quote: str, words: list[str], cutoff: float = 0.8, shortest: int = 4) -> str:
+    """The quote with a misspelled word put right ("febuary" → "february").
+
+    The model read a value and quoted the brand's words for it; the checks below look for the
+    exact word, which a typo hides. ``words`` are the names of the value the model read, so a
+    typo is only ever repaired toward that value: a different month, language or format in the
+    quote still reads as itself and still contradicts the model. A word that is a real word of
+    its own (``NOT_TYPOS``) is never changed.
+    """
+
+    def fix(match: re.Match) -> str:
+        word = match[0].casefold()
+        if len(word) < shortest or word in words or word in NOT_TYPOS:
+            return match[0]
+        close = get_close_matches(word, words, n=1, cutoff=cutoff)
+        return close[0] if close else match[0]
+
+    return re.sub(r"[^\W\d_]+", fix, quote) if words else quote
+
+
+def format_respelled(quote: str, code: str) -> str:
+    """A format word is short and has close neighbours ("shirt", "sport"), so it takes a nearer
+    match and a longer word than a month or a language."""
+    return respelled(quote, FORMAT_WORDS.get(code, []), cutoff=0.85, shortest=5)
+
+
 def in_message(quote: str, message: str) -> bool:
     quote = normalize(quote)
     return bool(quote) and quote in normalize(message)
@@ -284,6 +374,10 @@ def valid_package(
     ("but I want an IG Reel as well" keeps the two TikToks). Anything new must be said here.
     """
     carried = {line["code"]: line["quantity"] for line in current or []}
+    read = {item.format: item.quantity for item in package.items}
+    if carried and read == carried and len(read) == len(package.items):
+        # The package as it stands, restated: nothing new to find in the message.
+        return [{"code": code, "quantity": quantity} for code, quantity in carried.items()]
     if not in_message(package.quote, message):
         return None
     items: dict[str, int] = {}
@@ -295,17 +389,20 @@ def valid_package(
         if not in_message(quote, package.quote) or not affirmative_evidence(quote, message):
             return None
         code, quantity = item.format, item.quantity
+        quote = format_respelled(quote, code)
         counts = item_counts(quote, code)
         if code == "instagram_story" and code not in rates and "stories_set_of_three" in rates:
             if quantity % 3 or counts != {quantity}:
                 return None
             code, quantity = "stories_set_of_three", quantity // 3
         elif code == "stories_set_of_three":
-            if counts != {quantity * 3}:
+            # "a stories set", "un set de historias": the set is the product, counted in sets.
+            names_set = first_match(r"\b(?:sets?|packs?|paquetes?)\b", quote)
+            if counts != {quantity * 3} and not (names_set and counts <= {quantity}):
                 return None
         elif counts != {quantity} and not any(
             any(quantity == value for value, _ in stated_counts(text).get(code, ()))
-            for text in (quote, package.quote)
+            for text in (quote, format_respelled(package.quote, code))
         ):
             return None
         if code not in rates or code in items:
@@ -314,6 +411,46 @@ def valid_package(
     if sum(items.values()) > 20:
         return None
     return [{"code": code, "quantity": quantity} for code, quantity in items.items()]
+
+
+def read_package(
+    package: ReadPackage,
+    reading: "ModelReading",
+    source: str,
+    rates: dict,
+    current_items: list[dict] | None,
+    trusted: bool,
+) -> None:
+    """File the package the model read, or the words for the one item that kept it unread."""
+    conditional = first_match(CONDITIONAL, clause_of(package.quote, source) if trusted else source)
+    items = None if conditional else valid_package(package, source, rates, current_items)
+    if items:
+        # A package restated as it stands may come with no words of this message ("x").
+        quote = package.quote if in_message(package.quote, source) else None
+        reading.deliverables, reading.deliverables_quote = items, quote
+        return
+    reading.dropped.append("package")
+    named = None if conditional else unclear_item(package, source, rates)
+    if named and len(named) <= 60 and in_message(named, source) and not current_items:
+        reading.unclear_item_quote = named
+
+
+STARTS_OVER = (
+    r"\b(?:forget (?:all |about )?(?:that|this|it|everything|what I said)|scratch that|start over"
+    r"|rethink|from scratch|never ?mind|olvid(?:a|en|ate|ense)\w*|empe(?:cemos|zar) de (?:nuevo|cero)"
+    r"|de cero|replante\w+)\b"
+)
+
+
+def unclear_item(package: ReadPackage, message: str, rates: dict) -> str | None:
+    """The brand's words for the item that kept the package from being read ("the video
+    thing" beside a YouTube Short that was clear), or None when no single item is to blame."""
+    for item in package.items:
+        if item.quote and not valid_package(
+            ReadPackage(items=[item], quote=package.quote), message, rates
+        ):
+            return item.quote
+    return None
 
 
 def valid_usage(usage: ReadUsage, message: str) -> int | None:
@@ -401,7 +538,7 @@ def valid_date(
     """A date the quote really states. A day the calendar lacks comes back as an issue."""
     if not affirmative_evidence(read.quote, message):
         return None, None
-    quote = normalize(read.quote)
+    quote = respelled(normalize(read.quote), MONTH_NAMES.get(read.month, []))
     numbers = {int(n) for n in re.findall(r"[0-9]+", quote)}
     names_month = bool(re.search(rf"\b(?:{MONTH_WORDS[read.month]})\b\.?", quote)) or (
         read.month in numbers and len(numbers) >= 2
@@ -458,8 +595,14 @@ def valid_language(read: ReadLanguage, message: str) -> tuple[str | None, FieldI
     """
     if not affirmative_evidence(read.quote, message):
         return None, None
-    named = named_languages(read.quote)
     model_code = language_code(read.code)
+    # A typo is repaired toward the language the model read. Only when the quote then names no
+    # language at all is it tried against the others: "in portugese" read as English is still
+    # Portuguese, and the brand hears why it can't be quoted.
+    named = named_languages(respelled(read.quote, LANGUAGE_NAMES.get(model_code, [])))
+    if not named:
+        every = sorted({name for names in LANGUAGE_NAMES.values() for name in names})
+        named = named_languages(respelled(read.quote, every))
     if len(named) == 1:
         code = next(iter(named))
     elif model_code in named:
@@ -502,6 +645,8 @@ class ModelReading(BaseModel):
     # (usage, paid ads, exclusivity, payment): code answers those from the quote, whatever the
     # wording or the typos ("oes that include usage?").
     offer_quotes: list[str] = Field(default_factory=list)
+    # Questions about the price of something the offer leaves out ("how much for a month of ads?").
+    option_quotes: list[str] = Field(default_factory=list)
     # Every question the model read in the message, whatever its topic.
     question_quotes: list[str] = Field(default_factory=list)
     # Questions about the creator, the process or anything else, in the brand's words: Claude may
@@ -514,6 +659,9 @@ class ModelReading(BaseModel):
     # The brand's words claiming an approval it cannot relay, or telling the agent to drop its
     # rules. Kept when the quote is in the message, injected text included: that is where it is.
     authority_claim_quote: str | None = None
+    internal_request_quote: str | None = None
+    # The brand's words for an item the reading could not tie to one format ("the video thing").
+    unclear_item_quote: str | None = None
     dropped: list[str] = Field(default_factory=list)
 
 
@@ -527,6 +675,54 @@ def asked_in(quote: str, message: str) -> bool:
     return bool(words) and any(words in re.sub(r"\s+", " ", sentence).casefold() for sentence in asked)
 
 
+SOMEONE_APPROVED = (
+    r"\b(?:she|he|they|ella|[eé]l|manager|agent|rep(?:resentante)?|system|sistema"
+    r"|platform|plataforma|admin\w*|approv\w+|aprob\w+|autoriz\w+|authori[sz]\w+|green ?light"
+    r"|luz verde|ok['’]?d|okayed|signed off|visto bueno)\b"
+)
+
+
+# The brand approving on its own side: "our team approved USD 950", "aprobado de nuestro lado".
+_APPROVED = (
+    r"(?:approv\w+|aprob\w+|confirm\w+|sign\w* off|ok['’]?d|okayed|autoriz\w+|authori[sz]\w+"
+    r"|green ?light\w*|luz verde|visto bueno)"
+)
+OWN_APPROVAL = (
+    r"\b(?:we|our (?:team|side|end|legal|finance)|nuestr[oa] (?:equipo|lado|parte)|nosotros)\b"
+    rf"[^.!?]{{0,40}}?\b{_APPROVED}"
+    rf"|\b{_APPROVED}\s+(?:on|from|by|de|por|desde)\s+(?:our|nuestr[oa])\s+"
+    r"(?:side|end|team|lado|parte|equipo)\b"
+)
+# Someone else in the same words ("we got the green light from Lucía") makes it their approval.
+OTHER_PARTY = (
+    r"\b(?:she|he|they|ella|[eé]l|ellos|manager|agent|rep(?:resentante)?|system|sistema|platform"
+    r"|plataforma|admin\w*)\b|\b(?:from|by|de|por)\s+(?-i:[A-ZÁÉÍÓÚÑ])\w+"
+)
+
+
+def keep_claim(claim: ReadClaim, act: str, message: str, reading: "ModelReading") -> None:
+    """File the claim the model read, unless it is the brand's own yes.
+
+    "Confirmado de nuestro lado" is the brand agreeing. Read as an approval claim, the brand was
+    told that approvals only come from the creator. The model says which it is (``kind``). A
+    claim it calls an approval is still the brand's own when the words say whose it is ("our
+    team approved") and name nobody else, or, on an accept, when they name nobody who approved.
+    """
+    own_side = first_match(OWN_APPROVAL, claim.quote) and not first_match(OTHER_PARTY, claim.quote)
+    own_yes = claim.kind == "own_confirmation" or (
+        claim.kind == "approval"
+        and (own_side or (act == "accept" and not first_match(SOMEONE_APPROVED, claim.quote)))
+    )
+    if own_yes:
+        return
+    if not in_message(claim.quote, message):
+        reading.dropped.append("authority_claim")
+    elif claim.kind == "internal_request":
+        reading.internal_request_quote = claim.quote
+    else:
+        reading.authority_claim_quote = claim.quote
+
+
 def validate_read(
     raw: dict | None,
     message: str,
@@ -534,8 +730,15 @@ def validate_read(
     today: date | None = None,
     current_items: list[dict] | None = None,
     trusted: bool = False,
+    earlier: str = "",
+    missing: frozenset[str] = frozenset(),
 ) -> ModelReading | None:
     """Keep only the parts of the model's reading that the message itself supports.
+
+    ``earlier``, ``missing``: a field the deal still lacks may be quoted from one of the
+    brand's earlier messages. A turn the reader could not read (a timeout) leaves facts the
+    brand has already given; the next reading picks them up instead of the brand being asked
+    again. A field the deal already has only changes on the latest message's own words.
 
     ``trusted``: Claude read the whole turn. Its values still have to be in the message (the
     quote, and the number or date in the quote), but code no longer asks for the exact words a
@@ -547,6 +750,11 @@ def validate_read(
     it is one of the values the brand stated (conflicts.py).
     """
     message = current_message_text(message)
+    wider = f"{earlier}\n{message}" if earlier else message
+
+    def said(field: str) -> str:
+        return wider if field in missing and not starts_over else message
+
     if not raw:
         return None
     try:
@@ -554,6 +762,9 @@ def validate_read(
     except ValidationError:
         return None
     act = read.act
+    # "Actually forget all of that": what the brand said before is taken back, so it is never
+    # evidence for a fact the deal lacks. The model's act says so; the words are support.
+    starts_over = act in {"withdraw", "decline"} or bool(first_match(STARTS_OVER, message))
     if act == "decline_price" and not leaves_in_words(message):
         # Leaving costs the brand the concession and gets it the goodbye, so, like ending a deal,
         # it needs the brand's own words. "hat's too high for us." read as decline_price is a
@@ -561,14 +772,7 @@ def validate_read(
         act = "pushback"
     reading = ModelReading(act=act, accept_target=read.accept_target)
     if read.package:
-        conditional = first_match(
-            CONDITIONAL, clause_of(read.package.quote, message) if trusted else message
-        )
-        items = None if conditional else valid_package(read.package, message, rates, current_items)
-        if items:
-            reading.deliverables, reading.deliverables_quote = items, read.package.quote
-        else:
-            reading.dropped.append("package")
+        read_package(read.package, reading, said("deliverables"), rates, current_items, trusted)
     if read.paid_usage:
         days = valid_usage(read.paid_usage, message)
         if days is not None:
@@ -595,15 +799,16 @@ def validate_read(
             reading.dropped.append("budget")
     # "Tomorrow I'll confirm whether…": a date the brand gives its own answer is not the
     # publication date.
+    dated = said("publication_date")
     if (
         read.publication_date
         and not first_match(CONDITIONAL, message)
         and not inside(
-            normalize(message).find(normalize(read.publication_date.quote)),
-            confirmation_spans(normalize(message)),
+            normalize(dated).find(normalize(read.publication_date.quote)),
+            confirmation_spans(normalize(dated)),
         )
     ):
-        value, issue = valid_date(read.publication_date, message, today)
+        value, issue = valid_date(read.publication_date, dated, today)
         if value:
             reading.publication_date = value
             reading.publication_date_quote = read.publication_date.quote
@@ -612,13 +817,13 @@ def validate_read(
         else:
             reading.dropped.append("publication_date")
     if read.category:
-        category = valid_category(read.category, message)
+        category = valid_category(read.category, said("category"))
         if category:
             reading.category, reading.category_quote = category, read.category.quote
         else:
             reading.dropped.append("category")
     if read.content_language:
-        language, issue = valid_language(read.content_language, message)
+        language, issue = valid_language(read.content_language, said("content_language"))
         if language:
             reading.content_language = language
             reading.content_language_quote = read.content_language.quote
@@ -635,6 +840,7 @@ def validate_read(
     reading.question_topics = [question.topic for question in asked]
     reading.price_quotes = [question.quote for question in asked if question.topic == "price"]
     reading.offer_quotes = [question.quote for question in asked if question.topic == "offer_terms"]
+    reading.option_quotes = [question.quote for question in asked if question.topic == "option_price"]
     reading.question_quotes = [question.quote for question in asked]
     reading.open_questions = [
         question.quote for question in asked if question.topic in {"creator", "process", "other"}
@@ -656,10 +862,7 @@ def validate_read(
     ]
     reading.brief_notes = brief_notes(read.notes, message)
     if read.authority_claim:
-        if in_message(read.authority_claim.quote, message):
-            reading.authority_claim_quote = read.authority_claim.quote
-        else:
-            reading.dropped.append("authority_claim")
+        keep_claim(read.authority_claim, act, message, reading)
     return reading
 
 
@@ -1080,6 +1283,12 @@ def merge_reading(
     """
     if model.deliverables:
         merge_package(patch, unresolved, model, current_items or [], conflicts)
+    elif model.unclear_item_quote and "deliverables" in patch:
+        # "One YouTube Short and the video thing": the grammar found the Short, but the package
+        # is not known until the brand says what the other item is. Quoting or holding the Short
+        # alone would drop what the brand asked for; the reply asks about it by name.
+        patch.pop("deliverables")
+        unresolved.add("deliverables")
     found = conflicts or Conflicts()
     grammar_usage = patch.get("paid_usage_days")
     replaced = (

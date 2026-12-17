@@ -132,7 +132,15 @@ MOVED_UP = re.compile(
     re.IGNORECASE,
 )
 MOVED_DOWN = re.compile(
-    r"\b(?:came down|went down|lowered|dropped|reduced|lower|less|bajaron|bajan|redujeron|menos)\b",
+    r"\b(?:came down|went down|lowered|dropped|reduced|lower|less|bajaron|bajan|redujeron|menos"
+    r"|m[aá]s bajo|menor)\b",
+    re.IGNORECASE,
+)
+# The lead is the manager's: "a good fit for what I do" speaks as the creator (live, 2026-12-16).
+CREATOR_VOICE = re.compile(
+    r"\b(?:what i do|i (?:create|make|film|shoot|post|record)|lo que hago"
+    r"|my (?:content|channel|audience|followers|style|work|videos?|community)"
+    r"|mi (?:contenido|canal|audiencia|comunidad|estilo|trabajo)|mis (?:seguidores|videos))\b",
     re.IGNORECASE,
 )
 LEAD_NEGATION = re.compile(
@@ -191,7 +199,7 @@ def check_lead(text: str, request: "DraftRequest") -> str | None:
         return "invalid_courtesy"
     if GREETING.match(lead) or FORBIDDEN.search(lead) or "?" in lead or "¿" in lead:
         return "invalid_courtesy"
-    if COMMITMENT.search(lead):
+    if COMMITMENT.search(lead) or CREATOR_VOICE.search(lead):
         return "invalid_courtesy"
     if money_values(lead) - money_values(request.brand_message):
         return "invalid_courtesy"
