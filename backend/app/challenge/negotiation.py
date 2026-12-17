@@ -3479,16 +3479,20 @@ def off_deal_reply(outcome, prior, source, model_reading, intent, voice) -> None
     if not internal and not spam:
         return
     sheet, quote = outcome["sheet"], outcome["sheet"].get("quote") or {}
+    unchanged = (
+        sheet.get("status") == prior.status
+        and Terms.model_validate(sheet.get("terms") or {}) == prior.terms
+        and quote.get("total") == (prior.quote or {}).get("total")
+    )
     only_that = (
         not outcome.get("accept")
         and not outcome.get("fixed_reply")
-        and sheet.get("status") == "quoted" == prior.status
-        and quote.get("total") == (prior.quote or {}).get("total")
+        and unchanged
         and model_act(model_reading) in {None, "other"}
         and (model_reading is not None or internal)
     )
     refusal = voice.internal_refusal()
-    if only_that:
+    if only_that and sheet.get("status") == "quoted":
         outcome["reply"] = (
             f"{refusal} {voice.offer_unchanged(quote['total'])}"
             if internal

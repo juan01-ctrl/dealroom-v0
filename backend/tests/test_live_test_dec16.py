@@ -641,6 +641,92 @@ def test_the_unclear_item_is_kept_from_the_models_reading():
     assert reading.deliverables is None and reading.unclear_item_quote == "the video thing"
 
 
+CHAIRS = (
+    "Hi Tomás, we sell gaming chairs. We want one YouTube Short and the video thing, live "
+    "March 5 2027 in English."
+)
+
+
+def test_an_unclear_item_beside_a_clear_one_is_asked_about():
+    """Audit: the reading kept "one YouTube Short" as the unclear words, and the Short alone was
+    sent to Tomás while "the video thing" was never mentioned again."""
+    from datetime import UTC, datetime
+
+    from app.challenge import negotiation
+
+    reading = read(
+        {
+            "act": "info",
+            "package": {
+                "quote": "one YouTube Short and the video thing",
+                "items": [
+                    {"format": "youtube_short", "quantity": 1, "quote": "one YouTube Short"},
+                    {"format": "youtube_dedicated_video", "quantity": 1, "quote": "the video thing"},
+                ],
+            },
+        },
+        CHAIRS,
+        TOMAS,
+    )
+    assert reading.unclear_item_quote == "the video thing"
+    reading.full_package = True
+    outcome = negotiation.negotiate(
+        CHAIRS, 1, PROFILES["tomas"], datetime(2026, 12, 16, tzinfo=UTC), language="en",
+        model_reading=reading,
+    )  # fmt: skip
+    assert outcome["sheet"]["status"] == "clarifying" and not outcome.get("candidate")
+    assert "By “the video thing”, which format do you mean" in outcome["reply"], outcome["reply"]
+
+
+def test_what_the_brand_takes_back_is_not_read_from_its_earlier_messages():
+    earlier = "We'd like one Instagram Reel and one TikTok, live March 5, 2027."
+    package = {
+        "quote": "one Instagram Reel and one TikTok",
+        "items": [
+            {"format": "instagram_reel", "quantity": 1, "quote": "one Instagram Reel"},
+            {"format": "tiktok_video", "quantity": 1, "quote": "one TikTok"},
+        ],
+    }
+    for message in (
+        "Actually forget all of that, we need to rethink the formats.",
+        "Olvidate de eso, lo replanteamos.",
+    ):
+        reading = read(
+            {"act": "change", "package": package},
+            message,
+            earlier=earlier,
+            missing=frozenset({"deliverables"}),
+        )
+        assert reading.deliverables is None, message
+
+
+def test_a_restated_package_keeps_no_quote_the_message_does_not_hold():
+    reading = read(
+        {"package": {"quote": "x", "items": [{"format": "instagram_reel", "quantity": 1}]}},
+        "ok and net 30",
+        current_items=[{"code": "instagram_reel", "quantity": 1}],
+    )
+    assert reading.deliverables == [{"code": "instagram_reel", "quantity": 1}]
+    assert reading.deliverables_quote is None
+
+
+def test_a_rejection_held_for_the_product_and_the_price_keeps_the_deal_open():
+    from app.challenge.approvals import product_rejected
+
+    assert product_rejected(["category_review"])
+    assert not product_rejected(["category_review", "below_floor"])
+    assert not product_rejected(["below_floor"]) and not product_rejected(None)
+
+
+def test_only_a_question_about_revisions_gets_the_revisions_answer():
+    from app.challenge.tools import answer_allowed
+
+    assert answer_allowed("how many rounds of edits are included?", "terms.revisions")
+    assert answer_allowed("¿cuántas rondas de cambios incluye?", "terms.revisions")
+    assert not answer_allowed("Any changes to the price if we add a Story?", "terms.revisions")
+    assert not answer_allowed("Can we get feedback on the date?", "terms.revisions")
+
+
 BRIEF_PASTED = (
     "Great, here's our brief: hook 'what I drink after a 10k', CTA code LUCIA15. "
     "Let us know if anything's missing!"
@@ -655,7 +741,7 @@ def test_a_brief_is_acknowledged_and_gets_no_price_question():
         (HYDRA, None),
         (BRIEF_PASTED, {"act": "other", "brief_notes": notes}),
     )
-    assert second["reply"].startswith("Got the brief")
+    assert second["reply"].startswith("Got the brief, I've passed it to Lucía.")
     assert "Can you meet" not in second["reply"]
     assert second["sheet"]["quote"]["total"] == "950.00"
 

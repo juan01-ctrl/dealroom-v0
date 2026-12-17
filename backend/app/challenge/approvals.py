@@ -63,9 +63,10 @@ def retired_proposal(
 
 
 def product_rejected(reasons) -> bool:
-    """The proposal was with the creator because of what the product is. Rejected, it is the
-    product they passed on: other terms or a bigger budget would not change that."""
-    return "category_review" in (reasons or ())
+    """The proposal was with the creator only because of what the product is. Rejected, it is
+    the product they passed on: other terms or a bigger budget would not change that. Held for
+    the product and the price too, the rejection may be about the price, so the deal stays open."""
+    return list(reasons or ()) == ["category_review"]
 
 
 def rejection_reply(told: Voice, candidate, final: bool = False) -> str:

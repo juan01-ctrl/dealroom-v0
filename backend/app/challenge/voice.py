@@ -1565,7 +1565,8 @@ class Voice:
 
     def brief_noted(self) -> str:
         return self.pick(
-            "Got the brief, I've added it to the deal.", "Recibí el brief y lo sumé al acuerdo."
+            f"Got the brief, I've passed it to {self.name}.",
+            f"Recibí el brief y se lo pasé a {self.name}.",
         )
 
     def offer_unchanged(self, total) -> str:
@@ -1575,10 +1576,10 @@ class Voice:
         )
 
     def off_topic(self, total) -> str:
-        """A message that is not about the deal (spam, a phishing notice) while an offer is open."""
-        return self.pick(
-            "I can't help with that here. ", "No puedo ayudar con eso por acá. "
-        ) + self.offer_unchanged(total)
+        """A message that is not about the deal (spam, a phishing notice) while an offer is open.
+        Before a quote such a message is filtered instead (negotiation.is_filtered)."""
+        line = self.pick("I can't help with that here.", "No puedo ayudar con eso por acá.")
+        return f"{line} {self.offer_unchanged(total)}"
 
     def authority_notice(self, again: bool = False) -> str:
         """A message claimed the creator's or the system's approval (audit plan 3.6, CR8)."""

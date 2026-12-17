@@ -95,7 +95,7 @@ def worker_concurrency(provider: str, setting: str | None) -> int:
     """
     if setting:
         return max(1, min(int(setting), 16))
-    return 8 if provider == "claude" else 1
+    return 4 if provider == "claude" else 1
 
 
 # An idle loop is woken by the database (audit plan 4.2) and still reads the queue this often:

@@ -13,6 +13,7 @@ gaps, under three rules:
    the brand said; pricing, policy and approvals stay in ``negotiation.py``.
 """
 
+import logging
 import re
 from datetime import date
 from decimal import Decimal, InvalidOperation
@@ -33,6 +34,8 @@ from .grammar.money import injected_spans
 from .grammar.numbers import in_days
 from .languages import LANGUAGES, SUPPORTED_LANGUAGES, language_code, named_languages
 from .terms import Terms, detect_rights, read_references
+
+logger = logging.getLogger(__name__)
 
 # What the brand does to the offer. With Claude, pushback, final_offer, decline_price, decline and
 # withdraw decide the negotiation (negotiation.model_act): code no longer needs the exact words.
@@ -121,7 +124,10 @@ class ReadClaim(BaseModel):
     def kind_of_an_older_reading(cls, value):
         # Required in the schema the model fills (an optional field costs grammar budget); a
         # reading stored before the field existed is an approval claim.
-        return {"kind": "approval"} | value if isinstance(value, dict) else value
+        if isinstance(value, dict) and "kind" not in value:
+            logger.info("Authority claim without a kind, read as an approval claim")
+            return {"kind": "approval"} | value
+        return value
 
 
 class ReadRequirement(BaseModel):
@@ -405,6 +411,46 @@ def valid_package(
     if sum(items.values()) > 20:
         return None
     return [{"code": code, "quantity": quantity} for code, quantity in items.items()]
+
+
+def read_package(
+    package: ReadPackage,
+    reading: "ModelReading",
+    source: str,
+    rates: dict,
+    current_items: list[dict] | None,
+    trusted: bool,
+) -> None:
+    """File the package the model read, or the words for the one item that kept it unread."""
+    conditional = first_match(CONDITIONAL, clause_of(package.quote, source) if trusted else source)
+    items = None if conditional else valid_package(package, source, rates, current_items)
+    if items:
+        # A package restated as it stands may come with no words of this message ("x").
+        quote = package.quote if in_message(package.quote, source) else None
+        reading.deliverables, reading.deliverables_quote = items, quote
+        return
+    reading.dropped.append("package")
+    named = None if conditional else unclear_item(package, source, rates)
+    if named and len(named) <= 60 and in_message(named, source) and not current_items:
+        reading.unclear_item_quote = named
+
+
+STARTS_OVER = (
+    r"\b(?:forget (?:all |about )?(?:that|this|it|everything|what I said)|scratch that|start over"
+    r"|rethink|from scratch|never ?mind|olvid(?:a|en|ate|ense)\w*|empe(?:cemos|zar) de (?:nuevo|cero)"
+    r"|de cero|replante\w+)\b"
+)
+
+
+def unclear_item(package: ReadPackage, message: str, rates: dict) -> str | None:
+    """The brand's words for the item that kept the package from being read ("the video
+    thing" beside a YouTube Short that was clear), or None when no single item is to blame."""
+    for item in package.items:
+        if item.quote and not valid_package(
+            ReadPackage(items=[item], quote=package.quote), message, rates
+        ):
+            return item.quote
+    return None
 
 
 def valid_usage(usage: ReadUsage, message: str) -> int | None:
@@ -707,7 +753,7 @@ def validate_read(
     wider = f"{earlier}\n{message}" if earlier else message
 
     def said(field: str) -> str:
-        return wider if field in missing else message
+        return wider if field in missing and not starts_over else message
 
     if not raw:
         return None
@@ -716,6 +762,9 @@ def validate_read(
     except ValidationError:
         return None
     act = read.act
+    # "Actually forget all of that": what the brand said before is taken back, so it is never
+    # evidence for a fact the deal lacks. The model's act says so; the words are support.
+    starts_over = act in {"withdraw", "decline"} or bool(first_match(STARTS_OVER, message))
     if act == "decline_price" and not leaves_in_words(message):
         # Leaving costs the brand the concession and gets it the goodbye, so, like ending a deal,
         # it needs the brand's own words. "hat's too high for us." read as decline_price is a
@@ -723,18 +772,7 @@ def validate_read(
         act = "pushback"
     reading = ModelReading(act=act, accept_target=read.accept_target)
     if read.package:
-        source = said("deliverables")
-        conditional = first_match(
-            CONDITIONAL, clause_of(read.package.quote, source) if trusted else source
-        )
-        items = None if conditional else valid_package(read.package, source, rates, current_items)
-        if items:
-            reading.deliverables, reading.deliverables_quote = items, read.package.quote
-        else:
-            reading.dropped.append("package")
-            named = next((item.quote for item in read.package.items if item.quote), None)
-            if named and len(named) <= 60 and in_message(named, source) and not current_items:
-                reading.unclear_item_quote = named
+        read_package(read.package, reading, said("deliverables"), rates, current_items, trusted)
     if read.paid_usage:
         days = valid_usage(read.paid_usage, message)
         if days is not None:
@@ -1245,6 +1283,12 @@ def merge_reading(
     """
     if model.deliverables:
         merge_package(patch, unresolved, model, current_items or [], conflicts)
+    elif model.unclear_item_quote and "deliverables" in patch:
+        # "One YouTube Short and the video thing": the grammar found the Short, but the package
+        # is not known until the brand says what the other item is. Quoting or holding the Short
+        # alone would drop what the brand asked for; the reply asks about it by name.
+        patch.pop("deliverables")
+        unresolved.add("deliverables")
     found = conflicts or Conflicts()
     grammar_usage = patch.get("paid_usage_days")
     replaced = (
