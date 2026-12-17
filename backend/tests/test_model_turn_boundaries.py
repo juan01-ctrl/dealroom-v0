@@ -506,3 +506,112 @@ def test_local_offer_writer_uses_current_facts_and_verifies_before_delivery(monk
     assert request.brand_message in json.dumps(calls[0])
     assert calls[0]["facts"] == calls[1]["facts"] == request.template
     assert not written.verified
+
+
+def test_local_package_can_bind_a_grounded_description_alongside_a_named_line():
+    from app.challenge.reader import ReadPackage, valid_package
+
+    description = "a segment inside your usual upload"
+    quote = f"{description} plus two Shorts"
+    raw = package("youtube_short", 2, "two Shorts")["package"]
+    raw["quote"] = quote
+    raw["items"].insert(
+        0,
+        {"format": "youtube_integration", "quantity": 1, "quote": description, "described": True},
+    )
+    rates = PROFILES["tomas"]["rates"]
+    assert valid_package(ReadPackage.model_validate(raw), quote, rates, trusted=False) == [
+        {"code": "youtube_integration", "quantity": 1},
+        {"code": "youtube_short", "quantity": 2},
+    ]
+    for invalid in ["our product", "an optional segment", "a longer thing"]:
+        raw["items"][0]["quote"] = invalid
+        raw["quote"] = f"{invalid} plus two Shorts"
+        assert not valid_package(ReadPackage.model_validate(raw), raw["quote"], rates, trusted=False)
+
+
+def test_local_reader_sees_unaccounted_request_spans_before_selecting_the_package():
+    import asyncio
+    import json
+
+    from test_model_authority import local_context, local_reader_answering
+
+    text = "We want a segment inside your usual upload plus two Shorts."
+    read, calls = local_reader_answering({"language": "en"}, {"act": "info"})
+    asyncio.run(read(local_context(text)))
+    prompt = json.loads(calls[-1]["messages"][-1]["content"])
+    assert "package" in calls[-1]["format"]["required"]
+    assert prompt["scope_to_check"] == ["a segment inside your usual upload"]
+
+
+def test_followup_duration_reader_keeps_current_offer_separate_from_historical_terms():
+    import asyncio
+    import json
+
+    from test_model_authority import local_context, local_reader_answering
+
+    text = "Our accounting team settles invoices two months later."
+    ctx = local_context(text)
+    ctx["offer"] = {"payment_days": 30}
+    ctx["transcript"].insert(0, {"role": "brand", "text": "Initially we wanted net 90."})
+    read, calls = local_reader_answering({"language": "en"}, {"act": "change"})
+    asyncio.run(read(ctx))
+    prompt = json.loads(calls[-1]["messages"][-1]["content"])
+    assert "periods" in calls[-1]["format"]["required"]
+    assert "90" not in json.dumps(prompt)
+    assert prompt["offer"] == ctx["offer"]
+    assert prompt["message"] == text
+
+
+@pytest.mark.parametrize("word", ["facturas", "invoices", "invoice", "factura"])
+def test_billing_evidence_is_not_a_promoted_product(word):
+    proof = resolve_category(
+        {"code": "payday_loans", "quote": word},
+        [{"role": "brand", "text": f"We settle {word} in two months.", "id": 1}],
+    )
+    assert proof.verdict == "missing"
+
+
+def test_local_opening_recovers_only_the_span_between_evidenced_items():
+    import asyncio
+
+    from test_model_authority import local_context, local_reader_answering
+
+    description = "a segment inside your usual upload"
+    scope = f"{description} plus two Shorts"
+    text = f"We sell bicycles. We need {scope}. We pay net 30."
+    items = [
+        {"format": "youtube_integration", "quote": description, "quantity": 1, "described": True},
+        {"format": "youtube_short", "quote": "two Shorts", "quantity": 2},
+    ]
+    read, calls = local_reader_answering(
+        {"language": "en"}, {"act": "info", "package": {"items": items}}
+    )
+    result = asyncio.run(read(local_context(text)))
+    assert result["package"]["quote"] == scope
+    assert "quote" not in calls[-1]["format"]["$defs"]["ReadPackage"]["properties"]
+
+
+@pytest.mark.parametrize("text", ["a segment plus two Shorts", "one clip plus one clip"])
+def test_missing_or_repeated_span_cannot_create_package_evidence(text):
+    from app.challenge.models import package_span
+
+    assert not package_span(text, [{"quote": "one clip"}])
+
+
+def test_ambiguous_citations_do_not_discard_the_product_safety_verdict():
+    import asyncio
+
+    from test_model_authority import local_context, local_reader_answering
+
+    text = "We sell nicotine. A segment on your channel plus two Shorts."
+    read, calls = local_reader_answering(
+        {
+            "language": "en",
+            "category_hint": {"span": "nicotine", "category": "other", "restricted": True},
+        },
+        {"act": "info", "package": None},
+    )
+    result = asyncio.run(read(local_context(text)))
+    assert result["category"]["code"] == "restricted"
+    assert "quote" in calls[-1]["format"]["$defs"]["ReadPackage"]["required"]

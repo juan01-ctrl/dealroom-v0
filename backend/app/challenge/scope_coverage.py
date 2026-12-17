@@ -107,6 +107,24 @@ def item_request(text: str) -> str | None:
     return None
 
 
+def scope_descriptions(source: str) -> list[str]:
+    """Expose unaccounted list members for classification without choosing their formats."""
+    if not LIST_JOIN.search(source) or not CONTENT.search(source):
+        return []
+    hypotheses = hypothetical_spans(source)
+    return [
+        request
+        for offset, text in parts(source)
+        if CONTENT.search(text)
+        and not EXCLUDED.search(text)
+        and not re.search(r"\b(?:optional|opcional)\b", text, re.IGNORECASE)
+        and not inside(offset + len(source[offset:]) - len(source[offset:].lstrip()), hypotheses)
+        and not detect_deliverables(text, shorthand=True)[1]
+        and (request := item_request(text))
+        and CONTENT.search(request)
+    ][:7]
+
+
 def describes_existing_item(text: str, span: str) -> bool:
     """A definite subject describes an item already counted, even across sentences."""
     before, _, after = text.partition(span)

@@ -33,6 +33,7 @@ from .grammar.intent import CONDITIONAL, FORGED_APPROVAL, leaves_in_words
 from .grammar.money import injected_spans
 from .grammar.numbers import in_days
 from .languages import LANGUAGES, SUPPORTED_LANGUAGES, language_code, named_languages
+from .scope_coverage import scope_descriptions
 from .term_changes import compatible, durations
 from .terms import RIGHTS_WORDS, Terms, detect_rights, read_references
 
@@ -447,6 +448,17 @@ def valid_package(
         return [{"code": code, "quantity": quantity} for code, quantity in carried.items()]
     if not in_message(package.quote, message):
         return None
+    # A partial reader needs an independently identified request and a
+    # separately evidenced named line before binding a description.
+    corroborated = (
+        scope_descriptions(message)
+        if not trusted
+        and not carried
+        and any(
+            item_counts(i.quote, i.format) == {i.quantity} for i in package.items if i.format in rates
+        )
+        else []
+    )
     items: dict[str, int] = {}
     for item in package.items:
         if carried.get(item.format) == item.quantity and item.format not in items:
@@ -461,7 +473,7 @@ def valid_package(
         quote = format_respelled(quote, code)
         counts = item_counts(quote, code)
         if (
-            trusted
+            (trusted or item.quote in corroborated)
             and item.described
             and item.quote
             and not near_a_format_name(item.quote)
@@ -850,6 +862,7 @@ def product_candidates(text, quote):
         not affirmative_evidence(quote, text)
         or NON_PRODUCT.search(quote)
         or re.fullmatch(RIGHTS_WORDS, quote, re.IGNORECASE)
+        or re.fullmatch(r"(?:invoices?|facturas?)", quote, re.IGNORECASE)
     ):
         return
     if not set(re.findall(r"[^\W\d_]+", quote.casefold())).difference(FILLER):

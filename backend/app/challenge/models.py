@@ -21,7 +21,9 @@ from .drafting import (
 )
 from .grammar.categories import CATEGORY_MEANINGS
 from .grammar.deliverables import count_answer
+from .scope_coverage import scope_descriptions
 from .stream_progress import StreamProgress, calibrated_limits, samples
+from .term_changes import durations
 from .turn_budget import available, recover
 from .turn_log import provider_attempt
 from .workflow import (
@@ -691,7 +693,8 @@ LOCAL_READER_SYSTEM = (
     "decline or other. accept_target if act is accept: current_offer, earlier_offer, alternative or "
     "unclear. Inclusion questions use act question and leave rights unchanged. "
     "A name alone is not a product category. Use one unclear item for alternative counts. "
-    "Include each distinct requested placement, even when vague. Dates and products are never placements. "
+    "Check scope_to_check for placements described indirectly. Quote each requested placement once. "
+    "Dates and products are never placements. "
     "package: only if the message states formats or how many; the FULL list after this "
     "message, read against brand_asked_so_far and earlier_messages ('go back to the Reel', 'just the "
     "Reel', 'make it 2'), quoting each item with its quantity and using the given format codes; every "
@@ -1045,6 +1048,20 @@ class QuantitySelection(BaseModel):
     quantity: int | None
 
 
+def package_span(source: str, items: list) -> str | None:
+    """Join unambiguous model citations without asking it to regenerate the brief."""
+    spans = []
+    for item in items:
+        quote = item.get("quote") if isinstance(item, dict) else None
+        if not isinstance(quote, str) or not quote or source.count(quote) != 1:
+            return None
+        start = source.index(quote)
+        spans.append((start, start + len(quote)))
+    if not spans:
+        return None
+    return source[min(spans)[0] : max(end for _, end in spans)]
+
+
 def model_reader(client, provider, model, *, local_url=None, api_key=None):
     """The model reads what the latest brand message changes (see reader.py)."""
     from .reader import TurnRead
@@ -1056,6 +1073,10 @@ def model_reader(client, provider, model, *, local_url=None, api_key=None):
     # an apparently definite line. Require the same item evidence locally.
     schema["$defs"]["ReadItem"] = required_defaults(schema["$defs"]["ReadItem"])
     local_terms_schema = without_fields(schema, QUALIFIED_FIELDS)
+    definitions = schema["$defs"]
+    item_definitions = definitions | {
+        "ReadPackage": without_fields(definitions["ReadPackage"], {"quote"})
+    }
     qualification_schema = Qualification.model_json_schema()
 
     async def read(context: dict) -> dict:
@@ -1104,12 +1125,25 @@ def model_reader(client, provider, model, *, local_url=None, api_key=None):
                 if answer.get("restricted") is True:
                     # A legal product the creator decides on, not a scam (vapes were read as spam).
                     qualified |= {"category": category | {"code": "restricted"}, "intent": "business"}
+            # Ask explicitly about missing evidence. Null and empty lists
+            # remain valid when the model finds no applicable change.
+            required = list(local_terms_schema["required"])
+            descriptions = scope_descriptions(latest)
+            if descriptions:
+                required.append("package")
+            earlier = recent_transcript(context["transcript"][:-1], 900)[-4:]
+            if context.get("offer") and durations(latest) and not context.get("hint"):
+                # Historical durations compete with the new period. The
+                # current package and published offer remain available.
+                earlier = []
+                required.append("periods")
             prompt = json.dumps(
                 {
+                    **({"scope_to_check": descriptions} if descriptions else {}),
                     "format_codes": context["formats"],
                     "brand_asked_so_far": context.get("current_terms"),
                     "offer": context.get("offer"),
-                    "earlier_messages": recent_transcript(context["transcript"][:-1], 900)[-4:],
+                    "earlier_messages": earlier,
                     "message": latest[-1200:],
                     "hint": context.get("hint"),
                 },
@@ -1118,8 +1152,27 @@ def model_reader(client, provider, model, *, local_url=None, api_key=None):
             protected = (qualified.get("category") or {}).get("code") in REGULATED_CODES
             if protected:
                 context["restriction_pending"] = True
-            terms = await call(LOCAL_READER_SYSTEM, prompt, local_terms_schema, LOCAL_READER_TOKENS)
+            compact = bool(
+                descriptions
+                and not protected
+                and not context.get("current_terms")
+                and not context.get("offer")
+            )
+            terms = await call(
+                LOCAL_READER_SYSTEM,
+                prompt,
+                local_terms_schema
+                | {"required": required, "$defs": item_definitions if compact else definitions},
+                LOCAL_READER_TOKENS,
+            )
             context.pop("restriction_pending", None)
+            if compact and isinstance(terms.get("package"), dict):
+                package = terms["package"]
+                span = package_span(latest, package.get("items") or [])
+                if span and len(span) <= 300:
+                    package["quote"] = span
+                else:
+                    terms.pop("package")
             if protected and not terms:
                 return {"act": "other"} | qualified
             if terms:
