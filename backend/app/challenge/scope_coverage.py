@@ -125,6 +125,18 @@ def scope_descriptions(source: str) -> list[str]:
     ][:7]
 
 
+def coordinated_fragments(source: str) -> list[str]:
+    """Give the reader adjacent list members even if their formats are unknown."""
+    members = list(parts(source))
+    candidates = []
+    for (start, left), (end, right) in zip(members, members[1:], strict=False):
+        if JOIN.search(source[start + len(left) : end]):
+            for fragment in (left, right):
+                if fragment and fragment not in candidates:
+                    candidates.append(fragment)
+    return candidates[:7]
+
+
 def describes_existing_item(text: str, span: str) -> bool:
     """A definite subject describes an item already counted, even across sentences."""
     before, _, after = text.partition(span)

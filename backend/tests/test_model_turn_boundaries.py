@@ -615,3 +615,53 @@ def test_ambiguous_citations_do_not_discard_the_product_safety_verdict():
     result = asyncio.run(read(local_context(text)))
     assert result["category"]["code"] == "restricted"
     assert "quote" in calls[-1]["format"]["$defs"]["ReadPackage"]["required"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "A segment inside your next upload plus two Shorts.",
+        "A short or two plus something for the launch, with a budget of 4k.",
+    ],
+)
+def test_local_reader_must_consider_all_pieces_in_an_unresolved_list(text):
+    import asyncio
+    import json
+
+    from test_model_authority import local_context, local_reader_answering
+
+    read, calls = local_reader_answering({"language": "en"}, {"act": "info", "package": None})
+    asyncio.run(read(local_context(text)))
+    prompt = json.loads(calls[-1]["messages"][-1]["content"])
+    assert prompt["hint"]
+    schema = calls[-1]["format"]
+    assert "package" in schema["required"]
+    if "two Shorts" in text:
+        assert {"type": "null"} in schema["properties"]["package"]["anyOf"]
+    else:
+        assert schema["$defs"]["ReadPackage"]["properties"]["items"]["minItems"] == 0
+        assert schema["properties"]["package"]["$ref"] == "#/$defs/ReadPackage"
+
+
+def test_rate_storage_order_cannot_change_the_reader_prompt():
+    import json
+
+    from app.challenge.workflow import reader_context
+
+    profile = PROFILES["tomas"]
+    reordered = profile | {"rates": dict(reversed(profile["rates"].items()))}
+    state = {"transcript": [{"role": "brand", "text": "Two placements please."}]}
+    assert json.dumps(reader_context(state, profile)) == json.dumps(reader_context(state, reordered))
+
+
+def test_vague_coordinated_scope_keeps_each_original_fragment_for_the_reader():
+    import asyncio
+    import json
+
+    from test_model_authority import local_context, local_reader_answering
+
+    text = "One clip or two plus another longer piece for the launch, budget around 4k."
+    read, calls = local_reader_answering({"language": "en"}, {"act": "info"})
+    asyncio.run(read(local_context(text)))
+    prompt = json.loads(calls[-1]["messages"][-1]["content"])
+    assert "another longer piece for the launch" in prompt["scope_to_check"]

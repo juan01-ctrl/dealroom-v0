@@ -4,6 +4,7 @@ import json
 import logging
 import os
 from collections.abc import Awaitable, Callable
+from copy import deepcopy
 from pathlib import Path
 from time import perf_counter
 
@@ -20,9 +21,9 @@ from .drafting import (
     turn_facts,
 )
 from .grammar.categories import CATEGORY_MEANINGS
-from .grammar.deliverables import count_answer
+from .grammar.deliverables import count_answer, detect_deliverables
 from .model_retry import post_model
-from .scope_coverage import scope_descriptions
+from .scope_coverage import coordinated_fragments, needs_check, scope_descriptions
 from .stream_progress import StreamProgress, calibrated_limits, samples
 from .term_changes import durations
 from .turn_budget import available, recover
@@ -1067,6 +1068,61 @@ def package_span(source: str, items: list) -> str | None:
     return source[min(spans)[0] : max(end for _, end in spans)]
 
 
+def local_terms_request(context, latest, schema, item_definitions, protected):
+    """Select the evidence the local reader must consider without forcing a positive answer."""
+    # Ask explicitly about missing evidence. Null and empty lists
+    # remain valid when the model finds no applicable change.
+    required = list(schema["required"])
+    descriptions = scope_descriptions(latest)
+    hint = context.get("hint")
+    candidates = descriptions
+    unresolved_list = (
+        not context.get("current_terms")
+        and needs_check(latest, False)
+        and not detect_deliverables(latest, shorthand=True)[1]
+    )
+    if unresolved_list:
+        candidates = coordinated_fragments(latest) or descriptions
+    if candidates:
+        required.append("package")
+        hint = hint or (
+            "List every separate deliverable in the message, in order. Keep vague descriptions "
+            "as unclear items. Include both described and named formats."
+        )
+    earlier = recent_transcript(context["transcript"][:-1], 900)[-4:]
+    if context.get("offer") and durations(latest) and not context.get("hint"):
+        # Historical durations compete with the new period. The
+        # current package and published offer remain available.
+        earlier = []
+        required.append("periods")
+    prompt = json.dumps(
+        {
+            **({"scope_to_check": candidates} if candidates else {}),
+            "format_codes": context["formats"],
+            "brand_asked_so_far": context.get("current_terms"),
+            "offer": context.get("offer"),
+            "earlier_messages": earlier,
+            "message": latest[-1200:],
+            "hint": hint,
+        },
+        ensure_ascii=False,
+    )
+    compact = bool(
+        candidates and not protected and not context.get("current_terms") and not context.get("offer")
+    )
+    terms_schema = schema | {
+        "required": required,
+        "$defs": item_definitions if compact else schema["$defs"],
+    }
+    if compact and unresolved_list:
+        # Let the model return zero items without skipping the entire
+        # list. Vague items can still carry their exact evidence.
+        terms_schema = deepcopy(terms_schema)
+        terms_schema["properties"]["package"] = {"$ref": "#/$defs/ReadPackage"}
+        terms_schema["$defs"]["ReadPackage"]["properties"]["items"]["minItems"] = 0
+    return prompt, terms_schema, compact
+
+
 def model_reader(client, provider, model, *, local_url=None, api_key=None):
     """The model reads what the latest brand message changes (see reader.py)."""
     from .reader import TurnRead
@@ -1130,44 +1186,16 @@ def model_reader(client, provider, model, *, local_url=None, api_key=None):
                 if answer.get("restricted") is True:
                     # A legal product the creator decides on, not a scam (vapes were read as spam).
                     qualified |= {"category": category | {"code": "restricted"}, "intent": "business"}
-            # Ask explicitly about missing evidence. Null and empty lists
-            # remain valid when the model finds no applicable change.
-            required = list(local_terms_schema["required"])
-            descriptions = scope_descriptions(latest)
-            if descriptions:
-                required.append("package")
-            earlier = recent_transcript(context["transcript"][:-1], 900)[-4:]
-            if context.get("offer") and durations(latest) and not context.get("hint"):
-                # Historical durations compete with the new period. The
-                # current package and published offer remain available.
-                earlier = []
-                required.append("periods")
-            prompt = json.dumps(
-                {
-                    **({"scope_to_check": descriptions} if descriptions else {}),
-                    "format_codes": context["formats"],
-                    "brand_asked_so_far": context.get("current_terms"),
-                    "offer": context.get("offer"),
-                    "earlier_messages": earlier,
-                    "message": latest[-1200:],
-                    "hint": context.get("hint"),
-                },
-                ensure_ascii=False,
-            )
             protected = (qualified.get("category") or {}).get("code") in REGULATED_CODES
             if protected:
                 context["restriction_pending"] = True
-            compact = bool(
-                descriptions
-                and not protected
-                and not context.get("current_terms")
-                and not context.get("offer")
+            prompt, terms_schema, compact = local_terms_request(
+                context, latest, local_terms_schema, item_definitions, protected
             )
             terms = await call(
                 LOCAL_READER_SYSTEM,
                 prompt,
-                local_terms_schema
-                | {"required": required, "$defs": item_definitions if compact else definitions},
+                terms_schema,
                 LOCAL_READER_TOKENS,
             )
             context.pop("restriction_pending", None)

@@ -335,7 +335,7 @@ def reader_context(state: State, policy: dict, hint: str | None = None) -> dict:
         current = (current or {}) | {"pending_quantity_for": issue["text"]}
     return {
         "formats": {
-            code: LABELS["en"][code][0] for code in policy.get("rates", {}) if code in LABELS["en"]
+            code: LABELS["en"][code][0] for code in LABELS["en"] if code in policy.get("rates", {})
         },
         "offer": offer,
         # What the brand asked for so far, so "go back to the Reel" reads against it.
