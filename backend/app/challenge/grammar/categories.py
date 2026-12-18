@@ -379,7 +379,17 @@ def named_product(source: str) -> str | None:
     return None
 
 
-def categories_in(source):
+# Some terms name either a standalone supplement or a constituent. Keep
+# explicit supplement formats, lists, and evidence outside the selected product.
+INGREDIENT = r"vitamin|collagen|col[aá]geno|creatine|creatina|whey"
+SEPARATE_PRODUCTS = re.compile(
+    r"[,;/+&]|\b(?:and|or|plus|also|y|o|tambi[eé]n|pills?|capsules?|tablets?|powders?"
+    r"|gumm(?:y|ies)|shots?|pastillas?|c[aá]psulas?|polvos?|gomitas?)\b",
+    re.I,
+)
+
+
+def categories_in(source, *, product_span: tuple[int, int] | None = None):
     matches = {}
     for code, pattern in CATEGORIES.items():
         for match in re.finditer(rf"\b(?:{pattern})\b", source, re.IGNORECASE):
@@ -390,6 +400,13 @@ def categories_in(source):
             if code == "alcohol" and alcohol_free(before, source[match.end() : match.end() + 20]):
                 # "alcohol-free beer" is no alcohol brand to decline, nor a beverage to quote
                 # without asking: it stays unclassified and goes to the creator.
+                continue
+            if (
+                product_span is not None
+                and code == "dietary_supplements"
+                and product_span[0] <= match.start() < match.end() <= product_span[1]
+                and re.fullmatch(INGREDIENT, match.group(), re.I)
+            ):
                 continue
             matches[code] = match
             break
@@ -426,29 +443,35 @@ def product_types(words: str) -> set[str]:
     }
 
 
-def replacement_product(source: str, rejected: dict, words: str) -> bool:
+def replacement_product(
+    source: str, rejected: dict, words: str, *, grounded_change=False
+) -> Literal["distinct", "review"] | None:
     """Require a switch in the current message and a distinct, grounded product type."""
     before = rejected.get("words") or ""
     if not before or not words or words.casefold() not in source.casefold():
-        return False
+        return None
     if first_match(r"\b(?:same product|same item|same one|mism[oa] (?:producto|art[ií]culo))\b", source):
-        return False
+        return None
     switch = (
         r"\b(?:instead|switch to|replace with|another product|different product|also (?:sell|make)"
         r"|en vez de|en lugar de|cambiar a|otro producto|tambi[eé]n (?:vendemos|hacemos))\b"
     )
-    if not any(
+    if not grounded_change and not any(
         words.casefold() in sentence.casefold() and first_match(switch, sentence)
         for sentence in re.split(r"[.!?;\n]", source)
     ):
-        return False
+        return None
     # Check the full message too. A reader can omit an ingredient or the rejected
     # product from its span. An explicit comparison can name the item being replaced.
     if first_match(r"\b(?:cbd|cannabidiol|hemp|cáñamo|cannabis)\b", source):
-        return False
+        return None
     proposed = product_types(words)
-    if not proposed or "gummies" in proposed:
-        return False
+    if (
+        "gummies" in proposed
+        or words.casefold() in before.casefold()
+        or before.casefold() in words.casefold()
+    ):
+        return None
     original = product_types(before) | {rejected.get("category")}
     # "En vez de las gomitas" explicitly excludes the old item. Only discount
     # that noun, never the rest of the clause or a subsequent mention.
@@ -459,4 +482,10 @@ def replacement_product(source: str, rejected: dict, words: str) -> bool:
             source,
             flags=re.IGNORECASE,
         )
-    return not original.intersection(product_types(source) | proposed)
+    if original.intersection(product_types(source) | proposed):
+        return None
+    # A verified substitution outside the independent vocabulary merits a
+    # fresh creator decision. The model alone cannot overturn a rejection.
+    if not proposed:
+        return "review" if grounded_change else None
+    return "distinct"

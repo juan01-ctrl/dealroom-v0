@@ -173,6 +173,10 @@ class ApprovalStore:
         stop, reasons = policy_result(candidate.terms, policy, today, candidate.amount)
         if stop or (candidate.terms.noncash_description and Decimal(candidate.amount) != 0):
             return None
+        # Replacement review is contextual, independent of the product taxonomy.
+        # Only add a hold from the fingerprinted candidate, never waive a policy reason.
+        if "category_review" in candidate.reasons and "category_review" not in reasons:
+            reasons.append("category_review")
         return reasons
 
     async def is_current(self, connection, record, creator, candidate):

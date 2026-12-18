@@ -206,7 +206,12 @@ class Voice:
     def rights(self, terms, quote=None, *, with_fees=True, known_only=False) -> str:
         parts = []
         fee = lambda key: (
-            f" ({self.usd(quote[key])})" if with_fees and quote and Decimal(quote[key]) else ""
+            self.pick(
+                f" ({self.usd(quote[key])} included in the total)",
+                f" ({self.usd(quote[key])} incluidos en el total)",
+            )
+            if with_fees and quote and Decimal(quote[key])
+            else ""
         )
         if terms.paid_usage_days:
             territory = {
@@ -523,15 +528,15 @@ class Voice:
         if explain_rights and terms.paid_usage_days and not premium:
             notes.append(
                 self.pick(
-                    "Paid usage is a separate license to run the content as ads, priced per 30 days.",
-                    "La pauta es una licencia aparte para usar el contenido como anuncio, por cada 30 días.",
+                    "The total includes the license to run the content as ads, priced per 30 days.",
+                    "El total incluye la licencia de pauta para usar el contenido como anuncio, por cada 30 días.",
                 )
             )
         if explain_rights and terms.exclusivity_days and not premium:
             notes.append(
                 self.pick(
-                    "Exclusivity is priced separately because it blocks the category for that period.",
-                    "La exclusividad se cobra aparte porque bloquea la categoría durante ese plazo.",
+                    "Exclusivity is included in the total and blocks the category for that period.",
+                    "La exclusividad está incluida en el total y bloquea la categoría durante ese plazo.",
                 )
             )
         if counter:
@@ -697,6 +702,11 @@ class Voice:
             return self.pick(
                 f"The special price stays at {total} for this scope.",
                 f"El precio especial se mantiene en {total} para este alcance.",
+            )
+        if standard is not None and not changed and Decimal(previous["total"]) < Decimal(standard):
+            return self.pick(
+                f"The updated price for the same package is {total} (standard rate {self.usd(standard)}).",
+                f"El precio actualizado para el mismo paquete es {total} (tarifa estándar {self.usd(standard)}).",
             )
         if standard is not None:
             return self.special_price(
@@ -1542,7 +1552,7 @@ class Voice:
 
     def awaiting_clearance(self, kinds):
         labels = {
-            "legal": "legal",
+            "legal": "su área legal",
             "finance": "finanzas",
             "client": "cliente",
             "management": "gerencia",

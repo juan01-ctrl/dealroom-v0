@@ -113,7 +113,12 @@ def later(text: str, quote: str, other: str) -> bool:
     """Whether ``other`` is said after ``quote`` in the message: the later one is the last word."""
     folded = text.casefold()
     first, second = folded.find(quote.casefold().strip()), folded.rfind(other.casefold().strip())
-    return bool(quote.strip() and other.strip()) and 0 <= first < second
+    # A clause nested inside the same evidence is not a subsequent correction.
+    return (
+        bool(quote.strip() and other.strip())
+        and first >= 0
+        and second >= first + len(quote.casefold().strip())
+    )
 
 
 def clauses(text: str) -> list[str]:

@@ -240,7 +240,9 @@ def result(sheet: DealSheet, status, reply, *, tier: int | None = 0, candidate=N
     data = sheet.dump() | {"status": status, "tier": tier}
     if candidate:
         data["review_reasons"] = list(candidate.reasons)
-    elif status != "awaiting_review":
+    elif status != "awaiting_review" and not (
+        status == "clarifying" and sheet.review_reasons == ["category_review"]
+    ):
         data.pop("review_reasons", None)
     return {
         "sheet": data,

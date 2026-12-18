@@ -238,9 +238,10 @@ ACCEPTANCE = (
 # Negation, hedging or a pending step anywhere in the message: not an acceptance.
 NOT_ACCEPTANCE = (
     r"\b(?:no deal|not|n['’]t|never|no|yet|but|however|unless|internal(?:ly)?|review|discuss|think"
+    r"|if|provided|assuming|as long as|on (?:the )?condition|contingent|con tal de que|a condici[oó]n de|siempre y cuando"
     r"|consider|check|summary|draft|legal|approval|before|pending|maybe|might|later|first|once|for now"
     r"|until|after|when|as soon as|subject|sign(?:s|ed)? off|will confirm|another|someone else|other creators?"
-    r"|too (?:high|much|expensive)|no aceptamos|no podemos|no hemos|todav[ií]a|a[uú]n|revis\w*"
+    r"|too (?:high|much|expensive)|no aceptamos|no podemos|no hemos|todav[ií]a|a[uú]n|revis(?!ed\b)\w*"
     r"|internamente|pensar|pero|salvo|muy caro|primero|despu[eé]s|cuando|hasta|por ahora|otr[oa] creador[a]?)\b"
 )
 ALTERNATIVE_WORDS = r"\b(?:alternative|option|alternativa|opci[oó]n)\b"
@@ -251,7 +252,7 @@ ALTERNATIVE_WORDS = r"\b(?:alternative|option|alternativa|opci[oó]n)\b"
 # a courtesy, and at least one must be an assent form. Anything longer gets the terms restated
 # and a pointer to Confirm terms instead of a recorded agreement.
 _AMOUNT = rf"(?:{CASH}|{POSTFIX_CASH})"
-_OFFER = r"(?:the |this |that |your )?(?:offer|deal|quote|terms|package|proposal|price)"
+_OFFER = r"(?:the |this |that |your )?(?:(?:revised|updated|current|latest) )?(?:offer|deal|quote|terms|package|proposal|price)"
 ASSENT_CLAUSE = (
     r"(?:(?:ok(?:ay)?|yes|yeah|great|perfect|s[ií]|perfecto|genial) )?"
     r"(?:deal|done deal|agreed|accepted|confirmed|deal done|deal closed|deal (?:at|for) <amt>|<amt> it is"

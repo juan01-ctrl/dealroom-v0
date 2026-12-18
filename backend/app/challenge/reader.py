@@ -25,14 +25,20 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .conflicts import Conflicts, budget_text, later, stated_counts
 from .deal_sheet import Evidence, PendingRequirement, RequirementKind, requirement_id
 from .fields import FieldIssue, date_exists, nearest_real_dates
-from .grammar.categories import CATEGORY_RULE, KnownCategory, blocked_products_in, categories_in
+from .grammar.categories import (
+    CATEGORY_RULE,
+    SEPARATE_PRODUCTS,
+    KnownCategory,
+    blocked_products_in,
+    categories_in,
+)
 from .grammar.clauses import clause_before, confirmation_spans, hypothetical_spans, inside, reported
 from .grammar.common import current_message_text, first_match
 from .grammar.deliverables import LINE_PATTERNS, count_answer, detect_deliverables
-from .grammar.intent import CONDITIONAL, FORGED_APPROVAL, leaves_in_words
+from .grammar.intent import CONDITIONAL, FORGED_APPROVAL, leaves_in_words, rights_transfer
 from .grammar.money import injected_spans
 from .grammar.numbers import in_days
-from .languages import LANGUAGES, SUPPORTED_LANGUAGES, language_code, named_languages
+from .languages import LANGUAGES, NAMES, SUPPORTED_LANGUAGES, language_code, named_languages
 from .scope_coverage import scope_descriptions
 from .term_changes import compatible, durations
 from .terms import RIGHTS_WORDS, Terms, detect_rights, read_references
@@ -58,6 +64,8 @@ AcceptTarget = Literal["current_offer", "earlier_offer", "alternative", "unclear
 QuestionTopic = Literal[
     "price",
     "offer_terms",
+    "package_choice",
+    "package_comparison",
     "option_price",
     "deal_terms",
     "rights_after_usage",
@@ -363,7 +371,7 @@ def item_counts(quote: str, code: str) -> set[int]:
         return set()
     counts = set()
     for match in re.finditer(
-        rf"\b(?:(?P<count>[0-9]{{1,2}}|{ITEM_COUNT})[ \-x]+)?(?:{PLATFORM})?"
+        rf"\b(?:(?P<count>[0-9]{{1,2}}|{ITEM_COUNT})[ \-x]+(?:{NAMES}[- ]+)?)?(?:{PLATFORM})?"
         rf"(?P<label>{pattern})\b",
         quote,
         re.IGNORECASE,
@@ -960,7 +968,17 @@ def resolve_category(raw: dict, messages: list[dict]) -> CategoryResolution:
             )
         ):
             continue
-        found = categories_in(text).keys() | blocked_products_in(text).keys()
+        # The model identifies the finished product. Only discount weak ingredient
+        # evidence inside a single, corroborated product of the chosen category.
+        product_span = None
+        if (
+            code != "dietary_supplements"
+            and len(products) <= 1
+            and code in categories_in(quote)
+            and not SEPARATE_PRODUCTS.search(quote)
+        ):
+            product_span = (start, end)
+        found = categories_in(text, product_span=product_span).keys() | blocked_products_in(text).keys()
         verdict = "grounded"
         if code == "restricted":
             verdict = "restricted"
@@ -1368,6 +1386,7 @@ def validate_read(
                 usage.days > 0
                 and affirmative_evidence(usage.quote, message)
                 and not first_match(CONDITIONAL, message)
+                and "perpetual" not in rights_transfer(usage.quote)
                 and first_match(ADS, usage.quote)
             ):
                 # Asked as a confirmation, never re-asked blind.
@@ -2074,13 +2093,15 @@ def merge_fields(patch: dict, unresolved: set, issues: dict, model: ModelReading
             )
     for field in ("category", "content_language"):
         value = getattr(model, field)
-        # An old catch-all cannot override a grounded, more specific reading.
-        # Specific conflicting codes still go through the creator's policy.
+        # Keep the full product evidence, even when a shorter grammar match has the
+        # same code. Ambiguous readings still go through the creator's policy.
         model_wins = (field == "content_language" and model.full_package) or (
             field == "category"
             and model.category_proof is not None
-            and patch.get(field, (None,))[0] == "other"
-            and value not in {"other", "restricted"}
+            and (
+                model.category_proof.verdict in {"grounded", "restricted"}
+                or (patch.get(field, (None,))[0] == "other" and value not in {"other", "restricted"})
+            )
         )
         if value is not None and (field not in patch or field in unresolved or model_wins):
             patch[field] = (value, getattr(model, f"{field}_quote"))

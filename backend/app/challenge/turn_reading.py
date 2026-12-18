@@ -380,7 +380,18 @@ def another_product(source, prior: DealSheet, model, category_hint) -> DealSheet
         code, words = category_hint.category, getattr(category_hint, "span", "") or ""
     if not code:
         return None
-    if not replacement_product(source, rejected, words):
+    proof = model.category_proof if model else None
+    change = bool(
+        model
+        and model.full_package
+        and model.act == "change"
+        and proof
+        and proof.source_id is not None
+        and proof.verdict == "grounded"
+        and proof.evidence == words
+    )
+    replacement = replacement_product(source, rejected, words, grounded_change=change)
+    if not replacement:
         return None
     terms = prior.terms.model_copy(update={"category": None})
     return prior.model_copy(
@@ -390,6 +401,8 @@ def another_product(source, prior: DealSheet, model, category_hint) -> DealSheet
             "quote": None,
             "valid_until": None,
             "rejected_offer": None,
+            # The transition retains the rejection through screening only.
+            "rejected_product": rejected if replacement == "review" else None,
         }
     )
 

@@ -6,10 +6,12 @@ from decimal import Decimal
 from typing import Literal
 
 from .deal_sheet import BrandCondition
+from .grammar.intent import is_short_assent
+from .grammar.money import injected_spans
 from .terms import Terms
 
 PARTIES: dict[Literal["legal", "finance", "client", "compliance", "management"], str] = {
-    "legal": r"\b(?:legal|abogados?|jur[ií]dico)\b",
+    "legal": r"\b(?:legal(?:es)?|abogados?|jur[ií]dic[oa]s?)\b",
     "finance": r"\b(?:finance|finanzas|cfo)\b",
     "client": r"\b(?:client|cliente)\b",
     "compliance": r"\b(?:compliance|cumplimiento|regulatory)\b",
@@ -19,6 +21,8 @@ REVIEW = r"\b(?:sign(?:s|ed|ing)?[ -]?off|approv\w*|clearance|green light|review
 CLEARED = (
     r"(?:has |have |is |are |['’]s |ya |ya lo |lo )?"
     r"(?:approved|signed off|fine|cleared|gave the green light|aprob[oó]|dio el visto bueno)"
+    r"(?: (?:it|this|the (?:current )?(?:offer|proposal|deal)|la (?:oferta|propuesta)))?"
+    r"(?: (?:on our (?:end|side)|de nuestro lado))?"
 )
 DEPENDENT = r"\b(?:if|once|unless|until|subject to|pending|provided that|as long as|a condici[oó]n de que|si|cuando|hasta que|sujet[oa] a)\b"
 WAITING = r"\b(?:waiting for|need|needs|required|still|pending|has yet to|will|won[’']t|esperamos|falta|pendiente)\b"
@@ -84,6 +88,32 @@ def update_conditions(previous, message, source_id, offer_id, *, trusted=True):
                     kind, BrandCondition(kind=kind, source_id=source_id, offer_id=offer_id)
                 )
     return list(pending.values()), cleared
+
+
+def assent_after_clearance(prior, message):
+    """Split verified clearance from a separate brand assent to the same revision.
+
+    Never infer consent from a release. A live offer, a complete resolution and a
+    standalone final assent are necessary. Normal negotiation still checks edits.
+    """
+    if not prior.offer_id or not prior.pending_conditions or injected_spans(message):
+        return None
+    if any(c.offer_id != prior.offer_id for c in prior.pending_conditions):
+        return None
+    parts = re.split(r"(?<=[.!;])\s+", message.strip())
+    if len(parts) < 2 or not is_short_assent(parts[-1]):
+        return None
+    remaining, cleared = update_conditions(prior.pending_conditions, message, 0, prior.offer_id)
+    if remaining or len(cleared) != len(prior.pending_conditions):
+        return None
+    conditions = prior.pending_conditions
+    for index, clause in enumerate(parts[:-1]):
+        conditions, resolved = update_conditions(conditions, clause, 0, prior.offer_id)
+        if not resolved:
+            return None
+        if not conditions:
+            return " ".join(parts[index + 1 :])
+    return None
 
 
 def close_blocker(sheet, *, revision_id=None, now=None):

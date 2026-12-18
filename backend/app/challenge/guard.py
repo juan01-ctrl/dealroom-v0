@@ -95,7 +95,7 @@ def package_floor(sheet: dict, policy: dict) -> Decimal | None:
         return None
 
 
-def another_product_offered(source: str, previous: dict, sheet: dict) -> bool:
+def another_product_offered(source: str, previous: dict, sheet: dict, proof=None) -> bool:
     """Check the resulting sheet's evidence against the brand's current message."""
     from .grammar.categories import replacement_product
 
@@ -105,7 +105,29 @@ def another_product_offered(source: str, previous: dict, sheet: dict) -> bool:
         return False
     if not (sheet.get("terms") or {}).get("category"):
         return False
-    return replacement_product(source, rejected, evidence.get("text") or "")
+    words = evidence.get("text") or ""
+    grounded = bool(
+        proof
+        and proof.get("verdict") == "grounded"
+        and proof.get("evidence") == words
+        and proof.get("source_id") == evidence.get("message_id")
+    )
+    replacement = replacement_product(source, rejected, words, grounded_change=grounded)
+    if replacement == "review":
+        return (
+            sheet.get("status") in {"clarifying", "awaiting_review"}
+            and (
+                sheet["terms"]["category"] == "unclassified"
+                or (
+                    grounded
+                    and proof is not None
+                    and sheet["terms"]["category"] == proof.get("code")
+                    and "category_review" in (sheet.get("review_reasons") or [])
+                )
+            )
+            and not sheet.get("quote")
+        )
+    return replacement == "distinct"
 
 
 def refusal_problem(source, transcript, outcome, reply):
@@ -195,7 +217,7 @@ def check_turn(
     final_decline = (
         previous.get("status") == "declined"
         and not previous.get("reschedule_after")
-        and not another_product_offered(source, previous, sheet)
+        and not another_product_offered(source, previous, sheet, proof)
     )
     moved = status != "declined" or quote or outcome.get("candidate") or outcome.get("accept")
     if final_decline and moved:

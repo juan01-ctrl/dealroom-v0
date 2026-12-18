@@ -1,7 +1,7 @@
 """Compose the code-owned reply to each kind of turn."""
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -27,6 +27,7 @@ from .grammar.intent import (
     FORGED_APPROVAL,
     NOT_ACCEPTANCE,
     acknowledgment_language,
+    assent_clauses,
     contains_assent,
     content_claims,
     is_assent_only,
@@ -317,7 +318,12 @@ def likely_earlier_offer(sheet: DealSheet) -> dict | None:
 
 
 def missing_terms(
-    sheet: DealSheet, previous: DealSheet, screening: Screening, stop, source: str = ""
+    sheet: DealSheet,
+    previous: DealSheet,
+    screening: Screening,
+    stop,
+    source: str = "",
+    model: ModelReading | None = None,
 ) -> list[str]:
     """Step 4: the terms the brand still has to state before anything is priced."""
     terms = sheet.terms
@@ -349,6 +355,7 @@ def missing_terms(
     ) and not named_product(source)
     answered_elsewhere = (
         only_question
+        or bool(model and (model.internal_request_quote or model.authority_claim_quote))
         or bool(vague_timing(source))
         or any(
             getattr(terms, key) != getattr(previous.terms, key) for key in ESSENTIAL if key != "category"
@@ -562,6 +569,7 @@ def quote_reply(
             alternative_stage(pricing, quote, offered, policy),
             pricing.budget,
             premium=pricing.premium,
+            previous=previous.scope_alternative,
         )
         if is_counter
         else None
@@ -688,7 +696,9 @@ REFERENTIAL_ASSENT = re.compile(
 )
 
 
-def accepts_in_its_own_words(source: str, model: ModelReading | None, diff: "TermDiff | None") -> bool:
+def accepts_in_its_own_words(
+    source: str, model: ModelReading | None, diff: "TermDiff | None", remainder: str
+) -> bool:
     """The model read a yes to the offer as it stands, said in more than a short "deal".
 
     "Organic, no exclusivity, net 45 all works for us. Let's do it." and "Ok, dejamos el pago a
@@ -711,7 +721,7 @@ def accepts_in_its_own_words(source: str, model: ModelReading | None, diff: "Ter
         and not model.question_quotes
         and not model.authority_claim_quote
         and "?" not in source
-        and not holds_open(without_terms(source))
+        and not holds_open(without_terms(remainder))
         and not first_match(FORGED_APPROVAL, source)
         and not first_match(CREATOR_DEAL_CLAIM, source)
         and not injected_spans(source)
@@ -726,13 +736,51 @@ def model_acceptance_is_plain(
     diff: "TermDiff | None" = None,
 ) -> bool:
     """Require explicit assent in the brand's words before acting on a model reading."""
-    if acceptance_is_blocked(source) or first_match(NOT_ACCEPTANCE, source):
+    # Only discount negation inside independently parsed, unchanged exclusions.
+    remainder = source
+    if diff and diff.same:
+        # One field can have multiple supporting spans ("organic, no paid ads").
+        # Only strip independently grounded exclusions, never the model's whole quote.
+        for clause in re.split(r"[,;.!?\n]", source):
+            if not first_match(NOT_ACCEPTANCE, clause):
+                continue
+            patch, _ = term_patch(clause)
+            exclusions = {
+                key: patch[key]
+                for key in ("exclusivity_days", "paid_usage_days")
+                if key in patch and patch[key][0] == diff.same.get(key) == 0
+            }
+            remainder = without_terms(remainder, exclusions)
+        if remainder != source or any(
+            diff.same.get(key) == 0 for key in ("exclusivity_days", "paid_usage_days")
+        ):
+            # An extra clause after assent must itself be assent or courtesy.
+            clauses = assent_clauses(without_terms(remainder))
+            if not clauses or "assent" not in clauses or "other" in clauses[clauses.index("assent") :]:
+                return False
+    if acceptance_is_blocked(source) or first_match(NOT_ACCEPTANCE, remainder):
         return False
     if not (is_short_assent(source) or REFERENTIAL_ASSENT.fullmatch(source)):
         # A longer yes: the digits in it are the terms it repeats, already compared with the
         # offer. A price it names has to be the offer's.
         named = reading.patch.get("brand_amount", (None,))[0]
-        return accepts_in_its_own_words(source, model, diff) and (
+        # The brand can repeat the published price without having set a
+        # budget before. An earlier *package* is still a different target.
+        if (
+            named
+            and diff
+            and Decimal(named) == Decimal(total)
+            and not reading.patch.get("noncash_description", (None,))[0]
+            and not names_other_amount(source, total)
+        ):
+            remainder = re.sub(
+                r"\b(?:original (?:price|rate|fee)|(?:precio|tarifa) original)\b",
+                " ",
+                remainder,
+                flags=re.I,
+            )
+            diff = replace(diff, compensation_changed=False)
+        return accepts_in_its_own_words(source, model, diff, remainder) and (
             not named or Decimal(named) == Decimal(total)
         )
     if re.search(r"[0-9]", source):
@@ -838,6 +886,28 @@ def usage_inquiry(source: str, prior: DealSheet, outcome: dict, reading=None) ->
     before, after = prior.quote.get("offer_terms") or {}, quote.get("offer_terms") or {}
     if (after.get("paid_usage_days") or 0) <= (before.get("paid_usage_days") or 0):
         return False
+    # A separately stated scope change remains a change when followed by a
+    # pricing question. An inquiry about the right itself remains an option.
+    if (
+        reading
+        and reading.full_package
+        and reading.paid_usage_quote
+        and reading.paid_usage_days == after.get("paid_usage_days")
+        and (
+            (reading.price_quotes and not reading.option_quotes)
+            or (reading.act == "change" and reading.question_quotes)
+        )
+        and not first_match(CONDITIONAL, source)
+    ):
+        statements = re.split(r"(?<=[.!?])\s+", source)
+        if any(
+            reading.paid_usage_quote.casefold() in part.casefold()
+            and "?" not in part
+            and not first_match(USAGE_INQUIRY, part)
+            and not any(q.casefold() in part.casefold() for q in reading.question_quotes)
+            for part in statements
+        ):
+            return False
     if first_match(USAGE_INQUIRY, source) or asks_price(source, reading.price_quotes if reading else ()):
         return True
     # A fresh counter explicitly prices its own package. A question in a
@@ -1318,6 +1388,28 @@ def standing_offer_reply(turn: Turn):
             )
             if turn.last_reply != question:
                 return preserve(question) | {"fixed_reply": True}
+        model = turn.model_reading
+        if (
+            prior.quote
+            and prior.scope_alternative
+            and model
+            and model.full_package
+            and not (diff.compensation_changed or set(diff.new) - {"deliverables"})
+            and (
+                "package_choice" in model.question_topics
+                or (model.accept_target in {"alternative", "unclear"} and model.offer_quotes)
+            )
+        ):
+            terms = Terms.model_validate(prior.quote["offer_terms"])
+            main = voice.package(terms.deliverables)
+            price = voice.usd(prior.quote["total"])
+            option = voice.option(terms, prior.scope_alternative)
+            return preserve(
+                voice.pick(
+                    f"Which would you like to confirm: {main} for {price}, or {option}?",
+                    f"¿Qué prefieren confirmar: {main} por {price} o {option}?",
+                )
+            ) | {"answered_topic": "package_choice"}
         topic = information_topic(source, turn.model_reading.offer_quotes if turn.model_reading else ())
         ack = acknowledgment_language(source)
         if (
@@ -1365,6 +1457,9 @@ def standing_offer_reply(turn: Turn):
             if pushback_step_open(turn) and not leaves(source, act):
                 # The first push on our price with a reachable budget earns a step: it is
                 # priced below, not answered with a request for a final number or a goodbye.
+                return None
+            # Feedback on the old price cannot consume a verified counter or edit.
+            if diff.compensation_changed or diff.new:
                 return None
             if feedback := feedback_kind(source, act):
                 budget = prior.terms.brand_amount
@@ -1992,6 +2087,10 @@ def questions_reply(turn: Turn, missing: list, stop):
     loose = vague_timing(source) if "publication_date" in asked_keys else None
     noted = sheet.terms.brand_amount if "brand_amount" in reading.patch and not first_turn else None
     price_asked = asks_price(source, turn.model_reading.price_quotes if turn.model_reading else ())
+    focused_format_question = bool(
+        turn.model_reading
+        and (turn.model_reading.unclear_items or (price_asked and missing == ["deliverables"]))
+    )
     menu_priced = False
     if reading.zero_budget and "brand_amount" in missing:
         other_questions = [
@@ -2013,6 +2112,7 @@ def questions_reply(turn: Turn, missing: list, stop):
             price_asked
             and not sheet.terms.deliverables
             and bool(policy.get("rates"))
+            and not focused_format_question
             and not first_match(LOWEST_PRICE, source)
         )
         standard_rates = [
@@ -2061,7 +2161,7 @@ def questions_reply(turn: Turn, missing: list, stop):
         "deliverables" in missing
         and "deliverables" not in sheet.field_issues
         and policy.get("rates")
-        and not (menu_shown or menu_priced)
+        and not (menu_shown or menu_priced or focused_format_question)
     ):
         # Name the formats, so "which deliverables?" is answerable and never asked blind twice.
         message += " " + voice.format_menu(
@@ -2272,7 +2372,7 @@ def turn_outcome(turn: Turn, source_id: int, category_hint):
     if (outcome := requirement_reply(turn)) is not None:
         return outcome
     # Reply plan: ask for what is missing, or quote.
-    if missing := missing_terms(turn.sheet, prior, screening, stop, source):
+    if missing := missing_terms(turn.sheet, prior, screening, stop, source, turn.model_reading):
         if (outcome := format_reply(turn, missing, stop)) is not None:
             return outcome
         return questions_reply(turn, missing, stop)
@@ -2280,11 +2380,21 @@ def turn_outcome(turn: Turn, source_id: int, category_hint):
 
 
 def without_repeats(
-    reply: str, last_reply: str | None, source: str = "", quote=None, voice: Voice | None = None
+    reply: str,
+    last_reply: str | None,
+    source: str = "",
+    quote=None,
+    voice: Voice | None = None,
+    *,
+    terms_discussed=False,
 ) -> str:
     """The reply as sent: nothing the last reply said, and the offer's terms stated once."""
     voice = voice or Voice({}, "en")
-    return stated_once(dropped_repeats(reply, last_reply, source, quote, voice), voice, quote)
+    return stated_once(
+        dropped_repeats(reply, last_reply, source, quote, voice, terms_discussed=terms_discussed),
+        voice,
+        quote,
+    )
 
 
 def stated_once(reply: str, voice: Voice, quote) -> str:
@@ -2306,10 +2416,12 @@ def stated_once(reply: str, voice: Voice, quote) -> str:
     return reply
 
 
-def dropped_repeats(reply: str, last_reply: str | None, source: str, quote, voice: Voice) -> str:
+def dropped_repeats(
+    reply: str, last_reply: str | None, source: str, quote, voice: Voice, *, terms_discussed=False
+) -> str:
     """Drop every sentence the last reply already said, unless nothing would be left: the
     brand read it a moment ago (audit RC5). Short sentences ("Deal.") are kept. The one with our
-    price stays when the brand asks for it ("just tell me your price"), said as a restatement."""
+    price stays when discussing terms or when the brand explicitly asks for it."""
     if not reply or not last_reply:
         return reply
     total = (quote or {}).get("total")
@@ -2320,6 +2432,8 @@ def dropped_repeats(reply: str, last_reply: str | None, source: str, quote, voic
     for part in SENTENCE.split(reply):
         repeated = re.sub(r"\s+", " ", part).strip().casefold() in said
         if len(part.strip()) < 25 or not repeated:
+            kept.append(part)
+        elif price and price in part and not asked and terms_discussed:
             kept.append(part)
         elif asked and price in part:
             kept.append(

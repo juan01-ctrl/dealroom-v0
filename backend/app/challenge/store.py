@@ -14,7 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 from .agreements import Agreements, agreement_view, firm_terms
 from .approval_policy import creator_fingerprint, policy_matches
 from .approvals import ApprovalStore, Conflict, Missing
-from .conditions import close_blocker, same_offer, usage_option
+from .conditions import assent_after_clearance, close_blocker, same_offer, usage_option
 from .creator_workspace import CreatorWorkspace
 from .deal_sheet import DealSheet, turn_flags, with_turn_flags
 from .grammar.common import current_message_text
@@ -806,6 +806,9 @@ class ChatStore:
             current = await self.previous_deal(
                 connection, action["conversation_id"], exclude_job=action["id"]
             )
+            if current and self.cleared_on_current_turn(action, current, sheet):
+                current = dict(current)
+                current.pop("pending_conditions", None)
             # Only an explicit acceptance naming the standing price can resolve a
             # usage choice and close it in one turn. Recheck the live choice under lock.
             question = (current or {}).get("pending_question") or {}
@@ -896,6 +899,26 @@ class ChatStore:
             await self.finish_reply(connection, action, reply)
         return True
 
+    @staticmethod
+    def cleared_on_current_turn(action, current, sheet):
+        previous = action.get("previous_deal") or {}
+        if (
+            not current
+            or not current.get("pending_conditions")
+            or current.get("pending_conditions") != previous.get("pending_conditions")
+        ):
+            return False
+        if current.get("offer_id") != previous.get("offer_id") or not same_offer(
+            current.get("quote"), sheet.get("quote")
+        ):
+            return False
+        text = next(
+            (row["text"] for row in reversed(action.get("transcript", [])) if row["role"] == "brand"), ""
+        )
+        return bool(
+            assent_after_clearance(DealSheet.model_validate(current), current_message_text(text))
+        )
+
     async def close_on_workflow_assent(self, connection, action, sheet, reply, outcome):
         """Complete the brand turn and submit its exact quote in one transaction."""
         if sheet.get("status") != "quoted" or not sheet.get("quote") or close_blocker(sheet):
@@ -905,7 +928,9 @@ class ChatStore:
         model_assent = bool(outcome.get("accept"))
         if model_assent:
             previous = action.get("previous_deal") or {}
-            if close_blocker(sheet) or previous.get("pending_conditions"):
+            if previous.get("pending_conditions") and not self.cleared_on_current_turn(
+                action, previous, sheet
+            ):
                 return False
             option = usage_option(previous)
             paid_option = same_offer(sheet["quote"], option) and outcome.get(
