@@ -188,3 +188,64 @@ def test_combined_evidence_cannot_silently_drop_commercial_work(text):
     raw = {"act": "change", "requirements": [{"kind": "other", "quote": text}]}
     read = validate_read(raw, text, {}, trusted=True)
     assert read.requirements and "workshop" in read.requirements[0].quote
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Nos sirve si legal da el visto bueno. Todavía falta esa aprobación.",
+        "Deal once finance signs off.",
+    ],
+)
+def test_conditional_assent_is_not_an_extra_deliverable(text):
+    raw = {
+        "act": "accept",
+        "accept_target": "current_offer",
+        "requirements": [{"kind": "other", "quote": text}],
+    }
+    first, held = converse("lucia", REEL, (text, raw))
+    assert held["sheet"]["pending_conditions"]
+    assert not held["sheet"].get("pending_requirements")
+    assert held["sheet"]["quote"] == first["sheet"]["quote"]
+    assert not held.get("accept")
+
+
+def test_condition_cannot_hide_independent_work():
+    text = "Deal once finance signs off. We also need an audio interview."
+    raw = {
+        "act": "accept",
+        "accept_target": "current_offer",
+        "requirements": [{"kind": "other", "quote": text}],
+    }
+    _, held = converse("lucia", REEL, (text, raw))
+    assert held["sheet"]["pending_conditions"] and held["sheet"]["pending_requirements"]
+    assert not held.get("accept")
+
+
+@pytest.mark.parametrize(
+    "claim",
+    [
+        "The proposed terms are still under review.",
+        "La propuesta está en revisión.",
+        "Your request is noted as a proposal.",
+    ],
+)
+def test_no_review_or_recording_can_be_inferred_from_an_open_question(claim):
+    from app.challenge.drafting import written_problem
+
+    req = request()
+    reason = written_problem(Written(f"{req.template} {claim}", True), req)
+    assert reason and reason.startswith("unsupported_action")
+
+
+@pytest.mark.parametrize("status", ["quoted", "clarifying", "awaiting_review"])
+def test_writer_and_checker_know_whether_creator_review_is_real(status):
+    import json
+
+    from app.challenge.models import authoring_prompt, verification_prompt
+    from app.challenge.workflow import turn_situation
+
+    situation = turn_situation({"sheet": {"status": status}}, None, "")
+    req = request(situation)
+    for prompt in (authoring_prompt(req), verification_prompt(req, "reply")):
+        assert json.loads(prompt)["creator_review_pending"] is (status == "awaiting_review")

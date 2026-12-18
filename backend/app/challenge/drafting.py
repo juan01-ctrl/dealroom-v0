@@ -459,9 +459,17 @@ def check_full(text: str, request: "DraftRequest") -> str | None:
     if len(reply) < 10 or len(reply) > max(1200, int(2.5 * len(facts))):
         return "length"
     from .grammar.common import first_match
-    from .guard import NOTE_CLAIM
+    from .guard import HOLD_CLAIM, NOTE_CLAIM
 
-    if first_match(NOTE_CLAIM, reply) and not first_match(NOTE_CLAIM, facts):
+    review = HOLD_CLAIM + r"|\b(?:under review|en revisi[oó]n)\b"
+    note = NOTE_CLAIM + r"|\b(?:noted as|recorded as)\b"
+    if (
+        first_match(review, reply)
+        and not dict(request.situation).get("creator_review_pending")
+        and not first_match(review, facts)
+    ):
+        return "unsupported_action"
+    if first_match(note, reply) and not first_match(note, facts):
         return "unsupported_action"
     if malformed_copy(reply):
         return "markup"
@@ -531,7 +539,7 @@ CHECK_HINTS = {
     "missing_date": "it leaves out a date that the facts state",
     "missing_question": "the facts ask a question and the reply does not ask it",
     "new_question": "it asks a question the facts do not ask",
-    "unsupported_action": "do not claim that a request was recorded or forwarded",
+    "unsupported_action": "do not invent a recording, referral or pending review",
     "new_business": "it adds a business term (exclusivity, usage, payment, rights) not in the facts",
     "missing_condition": "it drops a condition the facts state",
     "lost_negation": "it drops a 'not' or 'no' the facts state, which flips the meaning",

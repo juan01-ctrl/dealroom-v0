@@ -24,3 +24,17 @@ Of the 19 accepted drafts, two matched the fallback and the final guard replaced
 ## Reproducibility
 
 Fixture SHA-256 `fb516fb2b1b097e428b71ddb77af050531ea0cb70c68bc075c2901170e5c1b8a`, anchor date `2026-12-17`, model `claude-haiku-5-5`, reader always, judge shadow, drafting enabled. The measured prompt fingerprint was `1abfced27058e805`. The subsequent change to present internal sheet updates as requests to the writer and verifier has fingerprint `6c8ae5b4399e22e2`. It was covered by regression tests only. No additional Claude conversations were run.
+
+## Follow-up on authority boundaries
+
+Commit `be3e047` ran the same 15 conversations once with the same model, fixture, scorer, modes and anchor date. Prompt fingerprint `571d94db965b332c`. The mean was **9.73/10** (146/150 dimensions). Fourteen conversations passed all checks. The runner returned failure because release requires all 15. No hard vetoes, unauthorized agreements, unexpected timeouts or request cap violations were recorded across 39 brand turns. Latency was 8.03 s at p95 and 17.63 s at p99.
+
+Of 29 turns with a draft, 20 published a verified complete response differing from the fallback, one published identical wording and eight used the fallback after rejection. The 40 attempts include 11 rewrites. The other ten brand turns were outside that denominator. These counts do not certify the wording.
+
+- C03 passed the automated checks. Manual inspection found that the published response still implied a review was pending while only the product category was missing.
+- C06 preserved both requested periods and entered creator review based on the reader's verbatim evidence that the conditions were mandatory. The hosted reader supports this extra evidence field. The local Qwen reader retains its recorded schema.
+- C07 kept the original quote confirmable and refused the private request. The authority notice remained fixed by policy.
+- C12 requested only the missing publication date and then issued the correct quote. The first draft fell back after omitting the question.
+- C09 missed a valid close. A brand-side legal dependency was also classified as a generic creator obligation. This made the original offer unavailable even after clearance.
+
+The subsequent changes separate conditional assent from generic work and send explicit review state to the writer and verifier. Offline replay of the four recorded C09 reader outputs through PostgreSQL reproduced the expected status, price, confirmability and agreement at each step. The revised draft validator rejected the exact unsupported C03 response. The final prompt fingerprint is `a430b5eeeac51a2a`. Neither replay used a fresh Claude response. The live score remains 14/15.

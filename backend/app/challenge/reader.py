@@ -1714,6 +1714,23 @@ def content_words(text: str) -> set[str]:
     }
 
 
+def approval_condition_only(requirement, model, message_id):
+    """Avoid filing the same conditional assent as a second, unrelated creator task."""
+    from .conditions import REVIEW, update_conditions
+
+    quote = requirement.quote
+    if model.act != "accept" or requirement.kind != "other" or first_match(REQUEST, quote):
+        return False
+    # Keep broad citations pending when they contain independent work.
+    if any(first_match(pattern, quote) for pattern in KIND_EVIDENCE.values()):
+        return False
+    clauses = re.split(r"[.!?;\n]|\b(?:and|y)\b", quote)
+    if any(part.strip() and not first_match(REVIEW, part) for part in clauses):
+        return False
+    pending, _ = update_conditions([], quote, message_id, None)
+    return bool(pending)
+
+
 def pending_requirements(
     source: str, message_id: int, previous: list[PendingRequirement], model: ModelReading | None
 ) -> list[PendingRequirement]:
@@ -1733,6 +1750,8 @@ def pending_requirements(
                     for key, item in pending.items()
                     if item.kind != requirement.kind or not named & content_words(item.evidence.text)
                 }
+                continue
+            if approval_condition_only(requirement, model, message_id):
                 continue
             recognized = any(
                 first_match(pattern, requirement.quote)
