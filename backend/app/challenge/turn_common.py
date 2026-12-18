@@ -481,6 +481,16 @@ PRICE_PUSH = (
 SENTENCE = re.compile(r"(?<=[.!?])\s+")
 
 
+def quoted_in(text: str, quotes=()) -> bool:
+    """One of the model's quotes is this text, or inside it, punctuation and case aside."""
+    words = re.sub(r"[\s¿?¡!.,]+", " ", text).strip().casefold()
+    return bool(words) and any(
+        (quote := re.sub(r"[\s¿?¡!.,]+", " ", raw).strip().casefold())
+        and (quote in words or words in quote)
+        for raw in quotes
+    )
+
+
 def question_sentences(source: str) -> list[tuple[str, str]]:
     """Each question in the message, with the sentence it belongs to."""
     pairs = []

@@ -362,7 +362,7 @@ def check_lead(text: str, request: DraftRequest) -> str | None:
 
 
 NEGATION = re.compile(
-    r"\b(?:no|not|never|only|without|doesn't|don't|isn't|won't|can't|cannot|sin|solo|sólo|nunca|ningún|ninguna)\b|n't\b",
+    r"\b(?:no|not|never|only|without|doesn't|don't|isn't|won't|can't|cannot|sin|solo|sólo|[uú]nicamente|exclusivamente|solely|exclusively|nunca|ningún|ninguna)\b|n't\b",
     re.IGNORECASE,
 )
 # Words that change the deal or report an action: a whole reply may use them only where the
@@ -371,7 +371,7 @@ BUSINESS = re.compile(
     r"\b(?:waive\w*|free|gratis|discount\w*|descuento\w*|guarantee\w*|garantiz\w*|promis\w*|"
     r"prome\w*|confirmed|confirmad[oa]|agreed|acordad[oa]|recorded|registrad[oa]|deal|trato|"
     r"cerrad[oa]|escalat\w*|approved|aprobad[oa]|sent|enviad[oa]|invoice|factura|bonus|extra|"
-    r"exclusiv\w*|paid|pago|pauta|ads|whitelist\w*|deadline|plazo|today|hoy|tomorrow|mañana|"
+    r"exclusiv(?!amente\b|ely\b)\w*|paid|pago|pauta|ads|whitelist\w*|deadline|plazo|today|hoy|tomorrow|mañana|"
     # A promised email or contract, or a booking: actions the agent never takes on its own.
     r"e-?mail\w*|correo\w*|contract\w*|contrato\w*|book(?:ed|ing)|reservad[oa]|reserv[ae]\w*|"
     r"schedul\w*|agendad[oa])\b",
