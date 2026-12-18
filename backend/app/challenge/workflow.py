@@ -1,6 +1,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 from time import monotonic, perf_counter
 from typing import Literal, TypedDict, get_args
 from uuid import NAMESPACE_URL, uuid5
@@ -317,6 +318,13 @@ def reader_context(state: State, policy: dict, hint: str | None = None) -> dict:
             "exclusivity_days": terms.get("exclusivity_days"),
             "total_usd": quote.get("total"),
         }
+        if (alternative := previous.get("scope_alternative")) and alternative.get("offer_terms"):
+            offer["alternative"] = {
+                "deliverables": alternative["offer_terms"].get("deliverables"),
+                "total_usd": alternative["total"],
+                "paid_usage_days": alternative["offer_terms"].get("paid_usage_days"),
+                "exclusivity_days": alternative["offer_terms"].get("exclusivity_days"),
+            }
     terms = previous.get("terms") or {}
     current = {
         key: terms.get(key)
@@ -330,6 +338,8 @@ def reader_context(state: State, policy: dict, hint: str | None = None) -> dict:
         )
         if terms.get(key) is not None
     } or None
+    if previous.get("status") == "declined" and (rejected := previous.get("rejected_product")):
+        current = (current or {}) | {"rejected_product": rejected.get("words")}
     issue = (previous.get("field_issues") or {}).get("deliverables") or {}
     if issue.get("reason") == "open_quantity":
         current = (current or {}) | {"pending_quantity_for": issue["text"]}
@@ -354,7 +364,11 @@ def turn_situation(negotiation: dict | None, previous: dict | None, brand: str) 
         return {}
     sheet, previous = negotiation.get("sheet") or {}, previous or {}
     quantity = (sheet.get("field_issues") or {}).get("deliverables") or {}
-    now = (sheet.get("quote") or {}).get("total")
+    quote = sheet.get("quote") or {}
+    now = quote.get("total")
+    included = {
+        key: quote[key] for key in ("paid_usage", "exclusivity") if Decimal(quote.get(key) or "0") > 0
+    }
     before = (previous.get("quote") or {}).get("total")
     named = (sheet.get("terms") or {}).get("brand_amount")
     return {
@@ -366,7 +380,8 @@ def turn_situation(negotiation: dict | None, previous: dict | None, brand: str) 
         ),
         **(
             {"confirm_offer": True}
-            if (sheet.get("pending_question") or {}).get("kind") == "close_offer"
+            if negotiation.get("confirm_after_clearance")
+            or (sheet.get("pending_question") or {}).get("kind") == "close_offer"
             else {}
         ),
         **(
@@ -380,6 +395,15 @@ def turn_situation(negotiation: dict | None, previous: dict | None, brand: str) 
         **(
             {"clarify_quantity": quantity["text"]}
             if quantity.get("reason") == "open_quantity" and sheet.get("status") == "clarifying"
+            else {}
+        ),
+        **(
+            {"pricing": {"total": now, "included": included}}
+            if now
+            and included
+            and sheet.get("status") == "quoted"
+            and not negotiation.get("candidate")
+            and not negotiation.get("accept")
             else {}
         ),
         "our_price_before": before if before and before != now else None,
@@ -732,9 +756,31 @@ class TurnGraph:
         started = perf_counter()
         try:
             async with asyncio.timeout(min(INFERENCE_TIMEOUT_SECONDS, remaining)):
+                sheet = outcome.get("sheet") or {}
                 raw = await self.judge(
                     {
-                        "terms": (outcome.get("sheet") or {}).get("terms"),
+                        "terms": sheet.get("terms"),
+                        "decision": {
+                            "standard_rates": {
+                                code: rate[0]
+                                for code, rate in ((state.get("creator") or {}).get("profile") or {})
+                                .get("rates", {})
+                                .items()
+                            },
+                            "accept": bool(outcome.get("accept")),
+                            "status": sheet.get("status"),
+                            "total": (sheet.get("quote") or {}).get("total"),
+                            "offer_terms": (sheet.get("quote") or {}).get("offer_terms"),
+                            "alternative_total": (sheet.get("scope_alternative") or {}).get("total"),
+                            "confirmation_after_clearance": "brand"
+                            if outcome.get("confirm_after_clearance")
+                            else None,
+                            "pending_approvals": [
+                                c["kind"] for c in sheet.get("pending_conditions") or []
+                            ],
+                        },
+                        "last_asked": sheet.get("last_asked") or [],
+                        "field_issues": sorted(sheet.get("field_issues") or {}),
                         "transcript": state["transcript"],
                         "reply": outcome["reply"],
                     }
@@ -912,9 +958,19 @@ class TurnGraph:
             for field in sheet.get("last_asked") or ()
             if field in EVIDENCED_EARLIER and not (sheet.get("terms") or {}).get(field)
         ]
+        # A declined sheet keeps the old category, so it never surfaces as missing
+        # even when the reader failed to ground a proposed replacement.
+        pivot = (
+            sheet.get("status") == "declined"
+            and sheet.get("rejected_product")
+            and not reading.category
+            and (reading.act == "change" or "category" in reading.dropped)
+        )
+        if pivot:
+            asking = ["category"]
         if not asking or getattr(self.reader, "mode", "always") != "always" or outcome.get("accept"):
             return outcome, spent, reading
-        if asking == list((state.get("previous_deal") or {}).get("last_asked") or ()):
+        if not pivot and asking == list((state.get("previous_deal") or {}).get("last_asked") or ()):
             # Asked last turn and still open: the brand did not answer, nothing new to find.
             return outcome, spent, reading
         hint = (
@@ -924,6 +980,18 @@ class TurnGraph:
             "already gave one of these, in any words or with typos, report it, quoting the brand's "
             "own words from the message where it said it. Do not invent what it did not say."
         )
+        if "category" in asking:
+            hint += (
+                " Look for what the sponsor does, including a self-description of its service. "
+                "Use unlisted with the exact phrase when that service has no code. "
+                "An agency acting for someone else does not identify the client product."
+            )
+        if pivot:
+            hint = (
+                "Check whether the latest brand message proposes a different product. "
+                "Only then return its category with the exact new product phrase from that "
+                "message in the original language. Do not reuse the rejected product."
+            )
         second, seconds, again = await self.model_read(
             state | {"model_seconds": state.get("model_seconds", 0) + spent},
             policy,
@@ -936,7 +1004,16 @@ class TurnGraph:
         calls.append(model_call("recheck", seconds, ok=read_ok(again), error=again.get("error")))
         returned["recheck"] = {"asking": asking, "accepted": read_summary(second)}
         if second is not None and (merged := fill_missing_fields(reading, second, asking)):
+            if pivot:
+                proof = merged.category_proof
+                if not proof or proof.source_id != source["id"]:
+                    return outcome, spent, reading
             retried = decide(merged)
+            if pivot:
+                if retried["sheet"].get("status") != "declined" and not retried.get("accept"):
+                    returned["recheck"]["replaced"] = True
+                    return retried, spent, merged
+                return outcome, spent, reading
             terms = retried["sheet"].get("terms") or {}
             preserved = all(
                 terms.get(key) == value

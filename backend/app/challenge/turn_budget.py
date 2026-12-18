@@ -79,6 +79,10 @@ class TurnBudget:
         if self.calls >= 8:
             return False
         predicted = self.predicted(stage)
+        # A semantic recheck follows a successful read, even on a cold worker.
+        # Require room for twice the slowest observed read until p95 is available.
+        if stage == "read" and not isfinite(predicted) and self.timings[stage]:
+            predicted = 2 * max(self.timings[stage])
         if predicted > limit or not can_retry(
             self.remaining(), self.reserve + wait, predicted, self.recoveries
         ):

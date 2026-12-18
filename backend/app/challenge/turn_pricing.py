@@ -376,7 +376,7 @@ def policy_result(terms: Terms, policy: dict, today: date, offered_amount: str |
         ("adjacent_exclusivity", adjacent_conflict),
         # A product the grammar could not place (or only the model called blocked): the
         # creator decides. Listed here so the approval re-check finds the same reason.
-        ("category_review", terms.category == "unclassified"),
+        ("category_review", terms.category in {"unclassified", "restricted"}),
     )
     reasons.extend(reason for reason, applies in checks if applies)
     if (
@@ -929,8 +929,16 @@ def screen(
         or bool(getattr(category_hint, "restricted", False))
     )
     if review_category:
-        sheet.terms = terms.model_copy(update={"category": "unclassified"})
-        offered = offered.model_copy(update={"category": "unclassified"})
+        # Preserve a verified restriction for the inbox and the approval re-check.
+        restricted = category_proof and category_proof.verdict == "restricted"
+        category = "restricted" if restricted else "unclassified"
+        sheet.terms = terms.model_copy(update={"category": category})
+        offered = offered.model_copy(update={"category": category})
+    # A replacement can be identified even when the creator must review it.
+    # Persist that obligation independently of the product code across clarifications.
+    if prior and (prior.rejected_product or "category_review" in (prior.review_reasons or [])):
+        review_category = True
+        sheet.review_reasons = ["category_review"]
     stop, reasons = policy_result(offered, policy, now.date())
     # Decision D1: longer payment terms than the creator's get the creator's own term, stated
     # in the quote. Only a brand that asks again after hearing it goes to the creator, and a
@@ -1268,7 +1276,9 @@ def alternative_stage(pricing: "Pricing", quote: dict, offered: Terms, policy: d
     return max(0, pricing.stage - int(pricing.pushed))
 
 
-def scope_alternative(terms: Terms, policy: dict, stage: int, budget: Decimal, *, premium=Decimal(0)):
+def scope_alternative(
+    terms: Terms, policy: dict, stage: int, budget: Decimal, *, premium=Decimal(0), previous=None
+):
     """The best smaller package for a budget under the price (audit plan §5.2, N6).
 
     Every sub-package is considered: fewer units of any line, fewer started 30-day periods of
@@ -1331,6 +1341,16 @@ def scope_alternative(terms: Terms, policy: dict, stage: int, budget: Decimal, *
                     scoped = [code for code in scope.usage_deliverables if code in codes]
                     scope = scope.model_copy(update={"usage_deliverables": scoped or None})
                 quote = round_offer(compute_quote(scope, policy, stage), scope, policy)
+                # A concession on the full package does not renegotiate an existing
+                # alternative. Reproduce its price under today's policy before ranking.
+                if previous and package(previous.get("offer_terms")) == package(
+                    scope.model_dump(mode="json")
+                ):
+                    for prior_stage in range(DEEPEST + 1):
+                        prior = round_offer(compute_quote(scope, policy, prior_stage), scope, policy)
+                        if Decimal(prior["total"]) + premium == Decimal(previous["total"]):
+                            quote = prior
+                            break
                 total = Decimal(quote["total"]) + premium
                 if not budget * ALTERNATIVE_FIT <= total <= budget:
                     continue

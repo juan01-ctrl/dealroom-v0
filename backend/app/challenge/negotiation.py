@@ -4,7 +4,13 @@ import re
 from datetime import datetime
 from decimal import Decimal
 
-from .conditions import close_blocker, same_offer, update_conditions, usage_option
+from .conditions import (
+    assent_after_clearance,
+    close_blocker,
+    same_offer,
+    update_conditions,
+    usage_option,
+)
 from .deal_sheet import (
     TURN_FLAGS,
     PendingRequirement,
@@ -228,7 +234,8 @@ def negotiate(*args, **kwargs):
 def commercial_outcome(*args, **kwargs):
     """Apply brand restrictions even on early returns and preserved offers."""
     prior = DealSheet.model_validate(kwargs.get("previous") or {})
-    source = current_message_text(args[0])
+    original_message, policy = args[0], args[2]
+    source = current_message_text(original_message)
     now = args[3] if len(args) > 3 else kwargs["now"]
     if resumed := resume_paused(prior, source, args[2], now):
         return resumed
@@ -239,7 +246,18 @@ def commercial_outcome(*args, **kwargs):
         prior.offer_id,
         trusted=not injected_spans(source),
     )
-    outcome = negotiate_message(*args, **kwargs)
+    model = kwargs.get("model_reading")
+    assent = None
+    if (
+        cleared
+        and not pending
+        and model
+        and model.full_package
+        and model.act == "accept"
+        and model.accept_target == "current_offer"
+    ):
+        assent = assent_after_clearance(prior, source)
+    outcome = negotiate_message(assent or original_message, *args[1:], **kwargs)
     if outcome["sheet"].get("scope_gap"):
         outcome["sheet"]["pending_conditions"] = [item.model_dump() for item in pending]
         return outcome
@@ -328,6 +346,8 @@ def commercial_outcome(*args, **kwargs):
     if cleared:
         outcome["resolved_conditions"] = cleared
     if pending or cleared:
+        if assent and outcome.get("accept") and not revised and not outcome.get("accept_amount"):
+            return outcome
         outcome.pop("accept", None)
         outcome.pop("accept_amount", None)
         if pending:
@@ -336,45 +356,60 @@ def commercial_outcome(*args, **kwargs):
         if pending and question.get("kind") == "close_offer":
             sheet.pop("pending_question")
         if pending and sheet.get("status") == "quoted":
-            voice = Voice(args[2], sheet.get("reply_language") or "en")
-            note = voice.awaiting_clearance([item.kind for item in pending])
-            if (
-                question.get("kind") == "close_offer"
-                or first_match(CLOSING_WORDS, source)
-                or is_short_assent(source)
-            ):
-                quote = sheet["quote"]
-                outcome["reply"] = (
-                    voice.pick(
-                        f"The current offer is {voice.usd(quote['total'])}. ",
-                        f"La oferta actual es de {voice.usd(quote['total'])}. ",
-                    )
-                    + note
-                )
-                if outcome["reply"] == kwargs.get("last_reply"):
-                    outcome["reply"] = note
-                alternative = sheet.get("scope_alternative")
-                if (
-                    alternative
-                    and not names_other_amount(source, quote["total"])
-                    and not amount_in(spoken_amounts(source), Decimal(quote["total"]))
-                ):
-                    amount = voice.usd(alternative["total"])
-                    outcome["reply"] += voice.pick(
-                        f" Which package is under review, the current offer or the {amount} alternative?",
-                        f" ¿Qué paquete están revisando, la oferta actual o la alternativa de {amount}?",
-                    )
-            elif not revised and first_match(REVIEW_STATUS, source):
-                # "Any update?" while the brand's own sign-off is outstanding: they owe it.
-                outcome["reply"] = voice.clearance_status([item.kind for item in pending])
-            elif not revised:
-                # The offer did not move: the condition is the news, not the price again.
-                outcome["reply"] = note
-            else:
-                reply = voice.without_price_invitation(outcome["reply"], sheet["quote"]["total"])
-                outcome["reply"] = f"{reply} {note}".strip()
-            outcome["fixed_reply"] = True
+            pending_approval_reply(
+                outcome, source, pending, question, revised, model, policy, kwargs.get("last_reply")
+            )
     return outcome
+
+
+def pending_approval_reply(outcome, source, pending, question, revised, model, policy, last_reply):
+    """Keep the current offer visible while the brand awaits its own sign-off."""
+    sheet = outcome["sheet"]
+    voice = Voice(policy, sheet.get("reply_language") or "en")
+    note = voice.awaiting_clearance([item.kind for item in pending])
+    if (
+        question.get("kind") == "close_offer"
+        or first_match(CLOSING_WORDS, source)
+        or is_short_assent(source)
+    ):
+        quote = sheet["quote"]
+        outcome["reply"] = (
+            voice.pick(
+                f"The current offer is {voice.usd(quote['total'])}. ",
+                f"La oferta actual es de {voice.usd(quote['total'])}. ",
+            )
+            + note
+        )
+        if outcome["reply"] == last_reply:
+            outcome["reply"] = note
+        alternative = sheet.get("scope_alternative")
+        if (
+            alternative
+            and not names_other_amount(source, quote["total"])
+            and not amount_in(spoken_amounts(source), Decimal(quote["total"]))
+        ):
+            amount = voice.usd(alternative["total"])
+            outcome["reply"] += voice.pick(
+                f" Which package is under review, the current offer or the {amount} alternative?",
+                f" ¿Qué paquete están revisando, la oferta actual o la alternativa de {amount}?",
+            )
+    elif not revised and first_match(REVIEW_STATUS, source):
+        # "Any update?" while the brand's own sign-off is outstanding: they owe it.
+        outcome["reply"] = voice.clearance_status([item.kind for item in pending])
+    elif not revised:
+        # The offer did not move: the condition is the news, not the price again.
+        outcome["reply"] = note
+    else:
+        reply = voice.without_price_invitation(outcome["reply"], sheet["quote"]["total"])
+        outcome["reply"] = f"{reply} {note}".strip()
+    if model and {"process", "other"}.intersection(model.question_topics):
+        outcome["reply"] += voice.pick(
+            " Once cleared, your team can confirm the published terms here.",
+            " Cuando tengan la aprobación, ustedes pueden confirmar aquí las condiciones ofrecidas.",
+        )
+        outcome["confirm_after_clearance"] = True
+    else:
+        outcome["fixed_reply"] = True
 
 
 def offer_survives_unread_amount(prior: DealSheet, outcome: dict, policy: dict) -> dict:
@@ -565,6 +600,7 @@ def read_and_price(
             held=bool(held) or outcome["sheet"].get("status") == "awaiting_review",
             answered=outcome.get("answered_topic"),
             **model_questions(model_reading),
+            alternative=outcome["sheet"].get("scope_alternative"),
             quote=outcome["sheet"].get("quote") or (previous or {}).get("quote"),
             declined=outcome["sheet"].get("status") == "declined",
             escalated=escalated,
@@ -606,6 +642,7 @@ def read_and_price(
             source,
             outcome["sheet"].get("quote"),
             voice,
+            terms_discussed=bool(diff.same or diff.new),
         )
     # What this reply asked the brand to answer, and what it did (audit M1): the next turn reads
     # both from the sheet, never from the wording of the reply, which drafting may change.

@@ -483,12 +483,27 @@ def check_full(text: str, request: "DraftRequest") -> str | None:
         return "unsupported_action"
     if first_match(note, reply) and not first_match(note, facts):
         return "unsupported_action"
+    if dict(request.situation).get("confirm_offer") and request.creator_name:
+        actor = rf"(?:{re.escape(request.creator_name)}|the creator|el creador|la creadora)"
+        if re.search(
+            rf"\b{actor}\s+(?:(?:can|must|should|will|would|need|needs|to|puede|debe|tiene|que)\s+){{0,4}}"
+            r"(?:confirm\w*|accept\w*|acept\w*|reply|responder)\b",
+            reply,
+            re.I,
+        ):
+            return "wrong_direction"
     for pattern, reason in SPEAKER_CHECKS:
         if pattern.search(reply) and not pattern.search(facts):
             return reason
     if malformed_copy(reply):
         return "markup"
-    if GREETING.match(reply):
+    if re.search(r"\b(?:your budget|su presupuesto|tu presupuesto)\b", reply, re.I) and not re.search(
+        r"\b(?:budget|presupuesto)\b", facts, re.I
+    ):
+        return "unsupported_action"
+    if GREETING.match(reply) or (
+        THANKS.match(reply) and any(THANKS.match(line) for line in recent_openings(request))
+    ):
         return "greeting"
     if (said := language_of(reply)) and said != request.language:
         return "language"

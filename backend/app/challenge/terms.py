@@ -1043,6 +1043,11 @@ def organic_use(source: str):
         return None
     for match in _ORGANIC_WORD.finditer(source):
         before = source[: match.start()]
+        # Contrastive focus excludes the organic-only interpretation of this clause.
+        if re.search(
+            r"\b(?:not (?:just|only|merely)|no (?:solo|sólo|solamente))\b[^.,;!?]*$", before, re.I
+        ):
+            continue
         if _ORGANIC_NEGATED.search(before) or not _ORGANIC_USE_AFTER.match(source[match.end() :]):
             continue
         spanish = match[0].casefold().rstrip("s").endswith(("o", "a"))
@@ -1050,6 +1055,16 @@ def organic_use(source: str):
             continue
         return match
     return None
+
+
+# A single negative can govern both rights in either order. Keep the
+# coordination bounded so it cannot swallow a separate positive request.
+_AD_RIGHT = r"(?:paid (?:usage|ads|media)|ads|ad rights|pauta|publicidad|uso pago)"
+_EXCLUSIVE_RIGHT = r"(?:(?:category )?exclusivity|exclusividad)"
+_JOINT_NEGATIVE = (
+    rf"\b(?:no|without|neither|sin)\s+(?:{_AD_RIGHT}\s+(?:or|nor|ni)\s+{_EXCLUSIVE_RIGHT}"
+    rf"|{_EXCLUSIVE_RIGHT}\s+(?:or|nor|ni)\s+{_AD_RIGHT})\b"
+)
 
 
 def detect_rights(source, patch, unresolved, *, known=()):
@@ -1081,7 +1096,11 @@ def detect_rights(source, patch, unresolved, *, known=()):
         ("paid_usage_days", usage, only_organic),
         ("exclusivity_days", exclusion, no_exclusivity),
     ):
-        cleared = first_match(none, source) or (field == "paid_usage_days" and organic_use(source))
+        cleared = (
+            first_match(_JOINT_NEGATIVE, source)
+            or first_match(none, source)
+            or (field == "paid_usage_days" and organic_use(source))
+        )
         matches = [
             match
             for match in re.finditer(period, source, re.IGNORECASE)
@@ -1174,6 +1193,11 @@ def detect_rights(source, patch, unresolved, *, known=()):
         and first_match(r"\b(?:exclusivity|exclusividad)\b", source)
     ):
         unresolved.add("exclusivity_days")
+    usage_scope_patch(source, patch, unresolved)
+
+
+def usage_scope_patch(source, patch, unresolved):
+    """Keep channel and territory aligned with the effective duration."""
     if patch.get("paid_usage_days", (None,))[0] == 0:
         patch["usage_channel"] = (None, patch["paid_usage_days"][1])
         patch["usage_territory"] = (None, patch["paid_usage_days"][1])

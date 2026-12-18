@@ -349,7 +349,10 @@ def information_reply(topic, voice, quote, source="", notes=None) -> str:
             if topic == "rights_account":
                 return account
             details = f"{details} {account}"
-        elif (extra := renewal_price(quote, voice.policy)) is not None:
+        elif (
+            first_match(rf"{PAID_WORDS}|\b(?:usage|license|licencia|derechos|uso)\b", source)
+            and (extra := renewal_price(quote, voice.policy)) is not None
+        ):
             # Organic only: the answer names what paid usage would add, the relevant cost.
             details += voice.pick(
                 f" Paid usage is extra: 30 days would add {voice.usd(extra)}.",
@@ -727,14 +730,14 @@ def usage_price_answer(question, voice, quote, option_quotes=None) -> str | None
     """What paid usage would add to an organic offer, from the rate card: an option's price is
     public and code computes it, so the brand hears a number instead of nothing.
 
-    Whether the brand asks for it is the model's reading (topic ``option_price``). The pattern
-    only stands in on a turn the model did not read (``option_quotes`` is None).
+    The reader identifies the option inquiry. A price for ads also needs evidence
+    of ads in the question, since option_price can refer to other fees.
     """
     terms = (quote or {}).get("offer_terms") or {}
     asked = (
         first_match(USAGE_PRICE, question)
         if option_quotes is None
-        else quoted_in(question, option_quotes)
+        else quoted_in(question, option_quotes) and first_match(rf"{PAID_WORDS}|{USAGE_WORDS}", question)
     )
     if not terms or terms.get("paid_usage_days") or not asked:
         return None
@@ -821,6 +824,29 @@ def about_the_deal(sentence: str, only_questions: bool) -> bool:
     return any(first_match(pattern, sentence) for pattern in patterns)
 
 
+def comparison_answered(question, reply, quote, alternative, voice, topics, citations):
+    """Suppress a creator note only for an answered commercial comparison."""
+    return (
+        quote
+        and alternative
+        and any(
+            quoted_in(question, [citation])
+            and (
+                topic == "package_comparison"
+                or topic in {"deal_terms", "offer_terms"}
+                and first_match(
+                    r"\b(?:compare|comparison|both options|two (?:options|packages)|compar\w*|ambas opciones|dos (?:opciones|paquetes))\b",
+                    question,
+                )
+            )
+            for citation, topic in zip(citations or (), topics, strict=False)
+        )
+        and all(
+            offer.get("total") and voice.usd(offer["total"]) in reply for offer in (quote, alternative)
+        )
+    )
+
+
 def cover_questions(
     source: str,
     voice: Voice,
@@ -832,6 +858,7 @@ def cover_questions(
     price_quotes=(),
     offer_quotes=(),
     option_quotes=None,
+    alternative=None,
     read_questions=None,
     tool_answers=(),
     quote=None,
@@ -868,6 +895,14 @@ def cover_questions(
                 reply = before_closing(reply, voice.why_quote(), voice)
             if held or voice.why_asking() in reply or (quote and not declined):
                 continue
+        if (
+            answered == "package_choice"
+            or comparison_answered(
+                question, reply, quote, alternative, voice, model_topics, read_questions
+            )
+        ) and quoted_in(question, read_questions or ()):
+            answered_here.add(question)
+            continue
         if reply and first_match(PROCESS, question):
             process = True
             continue
