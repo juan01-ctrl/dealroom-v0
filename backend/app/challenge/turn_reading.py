@@ -20,9 +20,10 @@ from .deal_sheet import (
 from .dialog import package_question
 from .evidence import supports_amount
 from .fields import FieldIssue, nonexistent_date
+from .grammar.categories import replacement_product
 from .grammar.common import current_message_text, first_match
 from .grammar.dates import publication_date_supported
-from .grammar.deliverables import LINE_PATTERNS, detect_deliverables
+from .grammar.deliverables import LINE_PATTERNS, alternative_formats, detect_deliverables
 from .grammar.intent import (
     CREATOR_DEAL_CLAIM,
     FORGED_APPROVAL,
@@ -42,14 +43,18 @@ from .reader import (
     amount_in,
     merge_fields,
     merge_reading,
+    names_no_amount,
+    off_the_deal,
     pending_requirements,
     uncovered_terms,
 )
 from .terms import (
     MAX_RIGHTS_DAYS,
+    PAID_USAGE_WORDS,
     Terms,
     acceptance_is_blocked,
     acceptance_target,
+    brand_reply_language,
     chat_language,
     comparable_term,
     normalize_swaps,
@@ -58,7 +63,17 @@ from .terms import (
     settle_corrections,
     term_patch,
 )
-from .turn_common import bare_counter, model_act, money, names_other_amount, score
+from .turn_common import (
+    INFORMATION_EDIT,
+    bare_counter,
+    model_act,
+    money,
+    names_other_amount,
+    question_sentences,
+    result,
+    score,
+)
+from .voice import Voice
 
 
 @dataclass
@@ -304,6 +319,236 @@ def claimed_amount(model_reading, amount: str) -> bool:
     return bool(quote) and amount_in(spoken_amounts(quote), Decimal(amount))
 
 
+def product_turn(source, prior: DealSheet, previous, policy, language, model, category_hint):
+    """After the creator passed on a product: (sheet, previous, None) to go on, reopened for
+    another product or untouched, or a reply when the decline stands."""
+    if prior.status == "declined" and not prior.reschedule_after and not prior.rejected_product:
+        # A decline for a category the creator does not work with is final. Nothing the brand
+        # sends afterwards ("Deal.", a budget, a new product) is read, priced or sent for review.
+        # A calendar decline is different: it carries the date from which a new brief is welcome.
+        reply_language = brand_reply_language(source, language, prior.reply_language)
+        return (
+            prior,
+            previous,
+            result(
+                prior.model_copy(
+                    update={
+                        "reply_language": reply_language,
+                        "pending_question": None,
+                        "reply_acts": None,
+                    }
+                ),
+                "declined",
+                Voice(policy, reply_language).decline_stands(),
+                tier=prior.tier,
+            )
+            | {"preserve_offer": True},
+        )
+    if not (prior.status == "declined" and prior.rejected_product):
+        return prior, previous, None
+    reopened = another_product(source, prior, model, category_hint)
+    if reopened is not None:
+        return reopened, reopened.model_dump(mode="json"), None
+    reply_language = brand_reply_language(source, language, prior.reply_language)
+    return (
+        prior,
+        previous,
+        result(
+            prior.model_copy(update={"reply_language": reply_language, "reply_acts": None}),
+            "declined",
+            Voice(policy, reply_language).same_product_passed(),
+            tier=prior.tier,
+        )
+        | {"preserve_offer": True},
+    )
+
+
+def another_product(source, prior: DealSheet, model, category_hint) -> DealSheet | None:
+    """After the creator passed on a product, the brand offers a different one: the deal reopens
+    for it with everything else as it stood, and the new product is screened like any other.
+
+    Which product the message is about is the model's reading (its category and the brand's
+    words for it), with the grammar's hint where no model read. The same product, or none,
+    leaves the decline standing.
+    """
+    rejected = prior.rejected_product or {}
+    code, words = None, ""
+    if model is not None and model.category:
+        code, words = model.category, model.category_quote or ""
+    elif category_hint and getattr(category_hint, "category", None):
+        code, words = category_hint.category, getattr(category_hint, "span", "") or ""
+    if not code:
+        return None
+    if not replacement_product(source, rejected, words):
+        return None
+    terms = prior.terms.model_copy(update={"category": None})
+    return prior.model_copy(
+        update={
+            "status": "clarifying",
+            "terms": terms,
+            "quote": None,
+            "valid_until": None,
+            "rejected_offer": None,
+        }
+    )
+
+
+def model_judges_money(patch, unresolved, model, previous, zero_budget) -> tuple[bool, bool]:
+    """What the model understood the message to be decides whether a pattern may read money in it.
+
+    Returns (off the deal, zero budget). Spam mid-deal, or a message the model read as asking or
+    doing something else with no amount in it, keeps no figure the patterns found.
+    """
+    off_deal = off_the_deal(model, quoted=bool(previous.quote))
+    if off_deal or names_no_amount(model):
+        patch.pop("brand_amount", None)
+        patch.pop("noncash_description", None)
+        unresolved.discard("brand_amount")
+        zero_budget = False
+    return off_deal, zero_budget
+
+
+def reconcile_counts(source, previous, model, patch, unresolved, issues):
+    """An endpoint is not a selection. A bare answer needs one known open format."""
+    choices = alternative_formats(settle_corrections(source))
+    pending = previous.field_issues.get("deliverables")
+    if choices:
+        patch.pop("deliverables", None)
+        unresolved.add("deliverables")
+        if (
+            len(choices) == 1
+            and not previous.terms.deliverables
+            and not previous.scope_gap
+            and not (model and any(item.open == "format" for item in model.unclear_items))
+        ):
+            issues["deliverables"] = FieldIssue(reason="open_quantity", text=next(iter(choices)))
+    elif (
+        pending
+        and pending.reason == "open_quantity"
+        and model
+        and model.count_answer
+        and not previous.scope_gap
+        and not previous.terms.deliverables
+    ):
+        code, count = model.count_answer
+        if pending.text == code:
+            patch["deliverables"] = ([{"code": code, "quantity": count}], source)
+            unresolved.discard("deliverables")
+
+
+def preserve_queried_rights(source, model, patch, unresolved, issues):
+    """Ignore duration gaps inferred solely from a question about the standing offer."""
+    outside = source
+    for question, _ in question_sentences(source):
+        if first_match(INFORMATION_EDIT, question):
+            continue
+        if model.question_quotes and not any(
+            question.casefold().strip(" ¿?") in span.casefold() for span in model.question_quotes
+        ):
+            continue
+        outside = outside.replace(question, "", 1)
+    for field, pattern in (
+        ("paid_usage_days", PAID_USAGE_WORDS),
+        ("exclusivity_days", r"\bexclusiv(?:ity|idad)\b"),
+    ):
+        if (
+            field in patch
+            or field in issues
+            or field in model.unverified_periods
+            or not first_match(pattern, source)
+            or first_match(pattern, outside)
+        ):
+            continue
+        unresolved.discard(field)
+        # A question can also trigger inferred channel and territory
+        # edits. Keep any evidence independently stated outside it.
+        if field == "paid_usage_days":
+            for key in ("usage_channel", "usage_territory"):
+                if key in patch and patch[key][1].casefold() not in outside.casefold():
+                    patch.pop(key)
+
+
+def reconcile_usage_confirmation(source, previous, base, patch, unresolved, issues):
+    """Settle or discard a pending usage interpretation after one follow-up."""
+    unconfirmed = issues.get("paid_usage_days")
+    if (
+        unconfirmed
+        and unconfirmed.reason == "unconfirmed_reading"
+        and unconfirmed.value
+        and int(unconfirmed.value) == (base.get("paid_usage_days") or 0)
+    ):
+        # The model read the period the deal already has: there is nothing to confirm.
+        issues.pop("paid_usage_days")
+        unresolved.discard("paid_usage_days")
+    settled: set[str] = set()
+    confirming = previous.field_issues.get("paid_usage_days")
+    if (
+        confirming
+        and confirming.reason == "unconfirmed_reading"
+        and confirming.value
+        and "paid_usage_days" not in patch
+    ):
+        if confirms(source):
+            # "60 days of paid usage, right?" "Yes.": the model's reading, now the brand's.
+            patch["paid_usage_days"] = (int(confirming.value), source)
+            if not base.get("usage_channel") and "usage_channel" not in patch:
+                patch["usage_channel"] = ("direct", source)
+            unresolved.discard("paid_usage_days")
+        elif "paid_usage_days" not in issues:
+            # Asked once and the brand moved on without a yes: the reading is dropped and the
+            # period on the deal stands. Asking again every turn would stall the negotiation.
+            settled.add("paid_usage_days")
+    return settled
+
+
+def apply_short_answers(source, previous, patch, unresolved):
+    """Corroborate a bare language or duration against the outstanding question."""
+    if (
+        previous.terms.deliverables
+        and not previous.terms.content_language
+        and not chat_language(source)
+        and ("content_language" not in patch and "content_language" not in unresolved)
+    ):
+        # The agent asked for the language and the brand answers "English, March 10": a bare
+        # language name is the answer, unless it describes the audience or the market.
+        named = {
+            ("es" if word.casefold().startswith(("span", "esp", "cast")) else "en"): word
+            for word in re.findall(
+                r"\b(English|Spanish|ingl[eé]s|espa[ñn]ol|castellano)\b"
+                r"(?![- ]?(?:speaking|speakers|audience|market|subtitles|captions|hablante))",
+                source,
+                re.IGNORECASE,
+            )
+        }
+        if len(named) == 1:
+            code, word = next(iter(named.items()))
+            patch["content_language"] = (code, word)
+    asked = set(previous.unresolved) & {"paid_usage_days", "exclusivity_days"}
+    if len(asked) == 1 and not (asked & (patch.keys() | unresolved)):
+        # The agent asked for one period and the brand answers "60 days": that is the answer.
+        field = next(iter(asked))
+        periods = {
+            int(match[1]): match
+            for match in re.finditer(
+                r"\b([0-9]{1,4})\s*[- ]?\s*(?:days?|d[ií]as)\b", source, re.IGNORECASE
+            )
+        }
+        if len(periods) == 1 and "payment_days" not in patch:
+            days, match = next(iter(periods.items()))
+            if days <= MAX_RIGHTS_DAYS:
+                patch[field] = (days, match.group(0))
+
+
+def discard_unsupported_amount(source, patch):
+    """Remove an unsupported amount together with any dependent noncash reset."""
+    if candidate := patch.get("brand_amount"):
+        value, quote = candidate
+        if value and not supports_amount(source, value, quote):
+            patch.pop("brand_amount")
+            if patch.get("noncash_description") == (None, quote):
+                patch.pop("noncash_description")
+
+
 def read_turn(
     source: str,
     source_id: int,
@@ -408,75 +653,16 @@ def read_turn(
         issues["content_language"] = FieldIssue(
             reason="unsupported_language", text=words[:120], value=code
         )
-    unconfirmed = issues.get("paid_usage_days")
-    if (
-        unconfirmed
-        and unconfirmed.reason == "unconfirmed_reading"
-        and unconfirmed.value
-        and int(unconfirmed.value) == (base.get("paid_usage_days") or 0)
-    ):
-        # The model read the period the deal already has: there is nothing to confirm.
-        issues.pop("paid_usage_days")
-        unresolved.discard("paid_usage_days")
-    settled: set[str] = set()
-    confirming = previous.field_issues.get("paid_usage_days")
-    if (
-        confirming
-        and confirming.reason == "unconfirmed_reading"
-        and confirming.value
-        and "paid_usage_days" not in patch
-    ):
-        if confirms(source):
-            # "60 days of paid usage, right?" "Yes.": the model's reading, now the brand's.
-            patch["paid_usage_days"] = (int(confirming.value), source)
-            if not base.get("usage_channel") and "usage_channel" not in patch:
-                patch["usage_channel"] = ("direct", source)
-            unresolved.discard("paid_usage_days")
-        elif "paid_usage_days" not in issues:
-            # Asked once and the brand moved on without a yes: the reading is dropped and the
-            # period on the deal stands. Asking again every turn would stall the negotiation.
-            settled.add("paid_usage_days")
+    if not scope_request:
+        reconcile_counts(source, previous, model_reading, patch, unresolved, issues)
+        if previous.quote and model_reading and model_reading.act == "question":
+            preserve_queried_rights(source, model_reading, patch, unresolved, issues)
+    settled = reconcile_usage_confirmation(source, previous, base, patch, unresolved, issues)
     zero_budget = read_budget(source, previous, patch, unresolved, ours, said_before, model_reading)
-    if candidate := patch.get("brand_amount"):
-        value, quote = candidate
-        if value and not supports_amount(source, value, quote):
-            patch.pop("brand_amount")
-            if patch.get("noncash_description") == (None, quote):
-                patch.pop("noncash_description")
-    if (
-        previous.terms.deliverables
-        and not previous.terms.content_language
-        and not chat_language(source)
-        and ("content_language" not in patch and "content_language" not in unresolved)
-    ):
-        # The agent asked for the language and the brand answers "English, March 10": a bare
-        # language name is the answer, unless it describes the audience or the market.
-        named = {
-            ("es" if word.casefold().startswith(("span", "esp", "cast")) else "en"): word
-            for word in re.findall(
-                r"\b(English|Spanish|ingl[eé]s|espa[ñn]ol|castellano)\b"
-                r"(?![- ]?(?:speaking|speakers|audience|market|subtitles|captions|hablante))",
-                source,
-                re.IGNORECASE,
-            )
-        }
-        if len(named) == 1:
-            code, word = next(iter(named.items()))
-            patch["content_language"] = (code, word)
-    asked = set(previous.unresolved) & {"paid_usage_days", "exclusivity_days"}
-    if len(asked) == 1 and not (asked & (patch.keys() | unresolved)):
-        # The agent asked for one period and the brand answers "60 days": that is the answer.
-        field = next(iter(asked))
-        periods = {
-            int(match[1]): match
-            for match in re.finditer(
-                r"\b([0-9]{1,4})\s*[- ]?\s*(?:days?|d[ií]as)\b", source, re.IGNORECASE
-            )
-        }
-        if len(periods) == 1 and "payment_days" not in patch:
-            days, match = next(iter(periods.items()))
-            if days <= MAX_RIGHTS_DAYS:
-                patch[field] = (days, match.group(0))
+    judged = None if scope_request or previous.pending("confirm_package") else model_reading
+    off_deal, zero_budget = model_judges_money(patch, unresolved, judged, previous, zero_budget)
+    discard_unsupported_amount(source, patch)
+    apply_short_answers(source, previous, patch, unresolved)
     if scope_request:
         selected = Terms.model_validate(scope_request["terms"]).model_dump(mode="json")
         patch = {field: (value, source) for field, value in selected.items() if base.get(field) != value}
@@ -497,6 +683,9 @@ def read_turn(
         *(model_reading.brief_notes if model_reading else ()),
         *hashtags(source),
     ]
+    if off_deal:
+        # Spam mid-deal: no term, question or note is read out of it.
+        return TurnReading({}, set(), question, False, {})
     return TurnReading(
         patch,
         unresolved,

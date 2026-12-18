@@ -81,9 +81,9 @@ NONCASH = (
     r"|no (?:cash )?budget(?: for (?:a )?fees?)?|we (?:don['’]t|do not) have (?:a |any )?(?:cash )?budget)\b"
 )
 # Another currency: an ISO code or symbol anywhere, or a spelled-out currency right after a
-# number ("$15000 pesos" is not USD 15,000).
+# number ("$15000 pesos" is not USD 15,000). A dollar token ("500 USDT") is not USD either.
 NON_USD = (
-    r"\b(?:EUR|ARS|BRL|GBP|MXN|CAD|AUD|CLP|COP|UYU|PEN)\b|[€£]"
+    r"\b(?:EUR|ARS|BRL|GBP|MXN|CAD|AUD|CLP|COP|UYU|PEN|USDT|USDC)\b|[€£]"
     r"|\d(?:[\d.,]*\d)?\s*k?\s*(?:pesos?|euros?|reais|reales|libras|soles)\b"
 )
 

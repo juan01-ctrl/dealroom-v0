@@ -255,6 +255,35 @@ def test_commercial_fixture_checks_are_tagged_for_live_evaluation():
     assert all(case.get("dimensions") for case in fixture["cases"])
 
 
+def test_core_usage_and_currency_contracts_match_published_policy():
+    import json
+
+    from test_challenge_qualification import NOW, decide
+
+    from evals.challenge import FIXTURES, materialize
+
+    fixture = materialize(json.loads(FIXTURES["core"].read_text()), NOW.date())
+    cases = {case["id"]: case["steps"] for case in fixture["cases"]}
+    for case in ("E17", "E23"):
+        first = cases[case][0]
+        sheet = decide(first["text"])["sheet"]
+        checks = comparisons({"deal": sheet, "agreement": None}, first["expect"], {})
+        assert all(c["passed"] for c in checks), checks
+        assert sheet["quote"]["offer_terms"]["paid_usage_days"] == 61
+        assert sheet["scope_alternative"]["offer_terms"]["paid_usage_days"] == 60
+
+    opening, shipment, cad, _ = cases["E28"]
+    prior = decide(opening["text"])["sheet"]
+    prior = decide(shipment["text"], previous=prior)["sheet"]
+    result = decide(cad["text"], previous=prior)
+    assert result["sheet"]["quote"] == prior["quote"]
+    assert result["sheet"]["terms"] == prior["terms"]
+    assert cad["expect"]["deal.quote.total"] == prior["quote"]["total"]
+    assert cad["expect"]["agreement"] is None
+    assert "USD" in cad["checks"]["negotiation"]["reply_includes"]
+    assert "USD" in result["reply"] and "?" in result["reply"]
+
+
 def test_case_pass_rule_requires_each_case_to_meet_its_own_threshold():
     from evals.challenge import case_pass_results
 

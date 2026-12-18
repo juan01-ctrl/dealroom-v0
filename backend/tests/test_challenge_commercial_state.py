@@ -186,7 +186,9 @@ def test_northpace_replay():
     assert "truly your final" not in results[2]["reply"]
     assert "30 days" in results[3]["reply"]
     assert results[4]["sheet"]["quote"]["total"] == "1995.00"
-    assert results[6]["reply"].count("USD") == 1
+    # A Euro figure leaves the standing offer in place: one currency question, then the offer.
+    assert results[6]["reply"].count("in USD") == 1
+    assert results[6]["sheet"]["quote"]["total"] == "1995.00"
     assert "budget" not in results[7]["reply"].lower()
 
 
@@ -204,7 +206,8 @@ def test_usage_question_and_currency_are_rendered_once():
     )
     assert "30 days" in proposal["reply"] and proposal.get("fixed_reply")
     currency = chat(OPEN, "Fine. Deal, EUR 1,650 for both.")
-    assert currency.get("fixed_reply") and currency["reply"].count("USD") == 1
+    assert currency.get("fixed_reply") and currency["reply"].count("in USD") == 1
+    assert currency["sheet"]["quote"]["total"] == chat(OPEN)["sheet"]["quote"]["total"]
 
 
 def test_declining_conditional_package_leaves_paid_usage_out():

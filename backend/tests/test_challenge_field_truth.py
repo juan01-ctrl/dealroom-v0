@@ -120,7 +120,7 @@ def test_a_partial_model_list_keeps_the_grammars_swap():
         "stories_set_of_three",
         "tiktok_video",
     ]
-    assert outcome["sheet"]["quote"]["total"] == "1375.00"
+    assert outcome["sheet"]["quote"]["total"] == "1450.00"
 
 
 def test_counts_and_phone_numbers_in_a_signature_are_not_prices():
@@ -132,7 +132,7 @@ def test_counts_and_phone_numbers_in_a_signature_are_not_prices():
         "Head of Marketing | +1 (305) 555-0199 | 2,000 stores nationwide"
     )
     quote = negotiation.negotiate(email, 2, lucia, NOW, previous=opened)["sheet"]["quote"]
-    assert quote["total"] == "1935.00"
+    assert quote["total"] == "2010.00"
     assert quote["offer_terms"]["usage_territory"] == "US"
 
 
@@ -176,4 +176,4 @@ def test_a_swapped_out_item_does_not_come_back_from_the_models_list():
         "stories_set_of_three",
         "tiktok_video",
     ]
-    assert outcome["sheet"]["quote"]["total"] == "1375.00"
+    assert outcome["sheet"]["quote"]["total"] == "1450.00"

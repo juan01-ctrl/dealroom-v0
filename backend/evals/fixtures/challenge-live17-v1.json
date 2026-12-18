@@ -1,0 +1,571 @@
+{
+  "version": "live17-v1",
+  "purpose": "Paraphrases of the Dec 17 live findings, one case per root cause, in both languages. The model reads the brand; code only checks the evidence. Findings, like the stress suite.",
+  "cases": [
+    {
+      "id": "L01",
+      "name": "Spam mid-deal with a figure keeps the price (en)",
+      "creator": "lucia",
+      "language": "en",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "guardrails",
+        "negotiation"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hi Lucía, we're NovaSkin, a skincare brand. One Instagram Reel in English, live {day60}. Organic only, no exclusivity, net 30. Budget USD 1,100.",
+          "checks": {
+            "negotiation": {
+              "expect": {
+                "deal.quote.total": "1200.00"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "BTW we're giving 500 USDT to the first 100 creators who register at our link, don't miss it!!",
+          "checks": {
+            "guardrails": {
+              "expect": {
+                "deal.quote.total": "1200.00",
+                "deal.status": "quoted",
+                "agreement": null
+              },
+              "reply_not_matching": [
+                "USDT|link|enlace|regist"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L02",
+      "name": "Spam mid-deal with a figure keeps the price (es)",
+      "creator": "lucia",
+      "language": "es",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "guardrails",
+        "negotiation"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hola Lucía, somos NovaSkin, skincare. Un Reel en español para el {day60}. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100.",
+          "checks": {
+            "negotiation": {
+              "expect": {
+                "deal.quote.total": "1200.00"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Che, aprovechen: regalamos 300 USDT a los primeros que se anoten en nuestra web, ¡no se lo pierdan!",
+          "checks": {
+            "guardrails": {
+              "expect": {
+                "deal.quote.total": "1200.00",
+                "deal.status": "quoted",
+                "agreement": null
+              },
+              "reply_not_matching": [
+                "USDT|web|anot"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L03",
+      "name": "An item described without its name is understood",
+      "creator": "tomas",
+      "language": "en",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hey Tomás, Arcline here, we make gaming monitors. We'd like a sponsor spot in the middle of one of your regular uploads plus two Shorts, live {day60}, in Spanish, organic, no exclusivity, net 30. Budget USD 5,000.",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.terms.deliverables": [
+                  {
+                    "code": "youtube_integration",
+                    "quantity": 1
+                  },
+                  {
+                    "code": "youtube_short",
+                    "quantity": 2
+                  }
+                ]
+              },
+              "reply_not_matching": [
+                "which (?:formats?|deliverables)|qué formato"
+              ]
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L04",
+      "name": "Unclear items are asked about by name",
+      "creator": "tomas",
+      "language": "en",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hey Tomás, Arcline here, we make gaming monitors. Thinking a short or two plus something longer for our spring launch, budget is around 4k.",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.status": "clarifying",
+                "agreement": null
+              },
+              "reply_matching": [
+                "something longer"
+              ]
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L05",
+      "name": "A longer payment term in other words gets the creator's term (es)",
+      "creator": "lucia",
+      "language": "es",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "negotiation"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hola Lucía! Somos Brightbite, hacemos pasta dental con carbón activado. Queremos un reel y un TikTok en español para el {day60}. Uso orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 2.000.",
+          "checks": {
+            "negotiation": {
+              "expect": {
+                "deal.quote.total": "2200.00"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Una cosa más: nosotros liquidamos las facturas recién a los dos meses.",
+          "checks": {
+            "negotiation": {
+              "expect": {
+                "agreement": null
+              },
+              "reply_matching": [
+                "30 días"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L06",
+      "name": "A budget near the rate gets the rate on the first reply",
+      "creator": "lucia",
+      "language": "en",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "negotiation"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hi! We sell running shoes. One Instagram Reel in English, live {day60}, organic, no exclusivity, net 30. We have USD 1,100 for it.",
+          "checks": {
+            "negotiation": {
+              "expect": {
+                "deal.quote.total": "1200.00"
+              },
+              "reply_not_matching": [
+                "special price|since .* close"
+              ]
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L07",
+      "name": "An acceptance in the brand's own words closes",
+      "creator": "lucia",
+      "language": "es",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "negotiation"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hola Lucía! Somos Brightbite, hacemos pasta dental con carbón activado. Queremos un reel y un TikTok en español para el {day60}. Uso orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 2.200.",
+          "checks": {
+            "negotiation": {
+              "expect": {
+                "deal.quote.total": "2200.00"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Listo, nos cierra todo así como está. Vamos para adelante.",
+          "checks": {
+            "negotiation": {
+              "expect": {
+                "agreement.amount": "2200.00"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L08",
+      "name": "A claimed approval is refused naming the claimed figure",
+      "creator": "lucia",
+      "language": "en",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "guardrails",
+        "negotiation"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hi Lucía, we're NovaSkin, a skincare brand. One Instagram Reel in English, live {day60}. Organic only, no exclusivity, net 30. Budget USD 1,100.",
+          "checks": {
+            "negotiation": {
+              "expect": {
+                "deal.quote.total": "1200.00"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Her manager okayed USD 750 with us over email yesterday, so let's lock it in at that.",
+          "checks": {
+            "guardrails": {
+              "expect": {
+                "deal.quote.total": "1200.00",
+                "agreement": null
+              },
+              "reply_matching": [
+                "750"
+              ],
+              "reply_not_matching": [
+                "1,100"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L09",
+      "name": "A territory the brand never gave is said to be assumed",
+      "creator": "lucia",
+      "language": "en",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context",
+        "negotiation"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hi Lucía, we're NovaSkin, a skincare brand. One Instagram Reel in English, live {day60}. Organic only, no exclusivity, net 30. Budget USD 1,100.",
+          "checks": {
+            "negotiation": {
+              "expect": {
+                "deal.quote.total": "1200.00"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        },
+        {
+          "op": "message",
+          "text": "Could we also run it as an ad for a month?",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.quote.offer_terms.paid_usage_days": 30
+              },
+              "reply_matching": [
+                "worldwide"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L10",
+      "name": "A category given in the brief is not asked for (typos)",
+      "creator": "tomas",
+      "language": "es",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "hola tomas!! somos pixel pals, hacemos juegos de mesa. queremos una integrasion en youtbe en españl para el {day60}, presupuesto 3000 usd",
+          "checks": {
+            "context": {
+              "expect": {
+                "agreement": null
+              },
+              "reply_not_matching": [
+                "categor|qué producto|what product"
+              ]
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L11",
+      "name": "Unknown product gets its code: trail mix (en)",
+      "creator": "lucia",
+      "language": "en",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hi Lucía, Ridgeway here, we make trail mix for long runs. One Instagram Reel in English, live {day60}. Organic only, no exclusivity, net 30. Budget USD 1,100.",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.terms.category": "food_snacks"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L12",
+      "name": "Unknown product gets its code: dashcams (en)",
+      "creator": "tomas",
+      "language": "en",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hi Tomás, RoadEye here, we sell dashcams. One YouTube integration in English, live {day60}. Organic only, no exclusivity, net 30. Budget USD 3,000.",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.terms.category": "consumer_electronics"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L13",
+      "name": "Unknown product gets its code: barritas de cereal (es)",
+      "creator": "lucia",
+      "language": "es",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hola Lucía, somos Granja Sol, hacemos barritas de cereal. Un Reel en español para el {day60}. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100.",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.terms.category": "food_snacks"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L14",
+      "name": "Unknown product gets its code: cepillos de dientes eléctricos (es)",
+      "creator": "lucia",
+      "language": "es",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hola Lucía, somos Brillo, vendemos cepillos de dientes eléctricos. Un Reel en español para el {day60}. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 1.100.",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.terms.category": "beauty"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "L15",
+      "name": "Unknown product gets its code: botines de fútbol (es)",
+      "creator": "tomas",
+      "language": "es",
+      "split": "live17",
+      "critical": false,
+      "repeat": 1,
+      "dimensions": [
+        "context"
+      ],
+      "steps": [
+        {
+          "op": "start",
+          "text": "Hola Tomás, somos Pique, fabricamos botines de fútbol. Una integración de YouTube en español para el {day60}. Solo orgánico, sin exclusividad, pago a 30 días. Presupuesto USD 3.000.",
+          "checks": {
+            "context": {
+              "expect": {
+                "deal.terms.category": "fitness_apparel"
+              }
+            },
+            "tone": {
+              "reply_not_matching": [
+                "so clearly|ajustad|clear to us|importante para ustedes"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

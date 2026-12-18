@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { categoryName } from "../src/terms-display.ts";
 import { applyFrame, type Snapshot } from "../src/chat-state.ts";
 
 test("stream duplicates and reconnect never duplicate persisted text", () => {
@@ -76,4 +77,11 @@ test("an event must explicitly clear blockers for a live revision", () => {
     assert.equal(update(fields).firm_offer_available, false);
   }
   assert.equal(update({ close_blocker: null }).confirmable, true);
+});
+
+test("the expanded product catalog has readable labels and legacy codes still render", () => {
+  assert.equal(categoryName("jewelry_watches"), "Jewelry and watches");
+  assert.equal(categoryName("toys_games"), "Toys and board games");
+  assert.equal(categoryName("other"), "Other");
+  assert.equal(categoryName("future_code"), "future code");
 });

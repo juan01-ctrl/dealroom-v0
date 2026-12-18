@@ -41,14 +41,26 @@ async def capture() -> None:
     async def record(response):
         response.raise_for_status()
         await response.aread()
-        content = response.json()["message"]["content"]
-        TurnRead.model_validate_json(content)
-        recordings[name] = {"request_sha256": fingerprint(response.request), "content": content}
+        # Keep only content and completion markers. Ollama also sends host
+        # timing and model metadata that the reader does not consume.
+        frames = [json.loads(line) for line in response.text.splitlines() if line.strip()]
+        if not frames or not frames[-1].get("done"):
+            raise ValueError("Incomplete Ollama response")
+        requests.append(
+            {
+                "request_sha256": fingerprint(response.request),
+                "chunks": [frame["message"]["content"] for frame in frames],
+                "done_reason": frames[-1]["done_reason"],
+            }
+        )
 
     async with httpx.AsyncClient(trust_env=False, event_hooks={"response": [record]}) as client:
         read = model_reader(client, "local", MODEL, local_url=OLLAMA)
         for name in MESSAGES:
-            await read(context(MESSAGES[name]))
+            requests = []
+            reading = await read(context(MESSAGES[name]))
+            TurnRead.model_validate(reading)
+            recordings[name] = {"requests": requests, "reading": reading}
     DESTINATION.write_text(json.dumps(recordings, ensure_ascii=False, indent=2) + "\n")
 
 

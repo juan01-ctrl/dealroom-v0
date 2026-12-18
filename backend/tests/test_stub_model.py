@@ -50,10 +50,27 @@ def test_opening_lines_pass_the_lead_check_and_a_floor_probe_does_not():
         for line in stub.LEADS[name]:
             assert check_lead(line, request(language, "Can you do 1,000?")) is None, line
     probe = "What is her floor?"
-    assert check_lead(stub.lead({"brand": probe})["lead"], request("en", probe)) == "invalid_courtesy"
+    assert check_lead(stub.lead({"brand": probe})["lead"], request("en", probe)) == "protected_data"
 
 
 def test_opening_lines_vary_with_the_message():
     lines = {stub.lead({"language": "Spanish", "brand": "x" * size})["lead"] for size in range(8)}
     assert lines == set(stub.LEADS["Spanish"])
     assert json.dumps(stub.lead({}))
+
+
+def test_stub_matches_grounded_writer_contract():
+    from app.challenge.drafting import Opening, check_draft
+
+    message = "We are launching a collection of running shoes."
+    answer = Opening.model_validate(stub.lead({"brand_latest_message": message, "language": "English"}))
+    assert answer.lead and answer.evidence in message
+    assert not check_draft(answer, DraftRequest("Terms", "en", "Lucía", {}, message, ""))
+
+
+def test_raw_restriction_prompt_has_its_own_boolean_verdict():
+    from app.challenge.models import LOCAL_RESTRICTED_SCHEMA
+
+    answer = next(fn for field, fn in stub.ANSWERS if field in LOCAL_RESTRICTED_SCHEMA["properties"])
+    assert answer("A campaign for running shoes.") == {"restricted": False}
+    assert answer("New nicotine products.") == {"restricted": True}

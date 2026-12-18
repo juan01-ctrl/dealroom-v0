@@ -136,6 +136,8 @@ class DealView(BaseModel):
     revision_id: UUID | None = None
     scope_alternative: QuoteView | None = None
     reschedule_after: date | None = None
+    # The creator passed on this product; the brand may still offer another one here.
+    rejected_product: dict | None = None
     brief_notes: list[str] | None = None
 
 

@@ -35,6 +35,7 @@ export type Deal = {
   comparison?: Comparison | null;
   status: string;
   reschedule_after?: string | null;
+  rejected_product?: { category?: string | null; words?: string | null } | null;
   offer_id?: string | null;
   revision_id?: string | null;
   unresolved?: string[];

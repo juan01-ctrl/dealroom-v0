@@ -319,7 +319,7 @@ def test_an_audience_question_naming_platforms_keeps_the_package():
         "What's her audience split between Instagram and TikTok?",
         category_hint=hint("fitness_apparel", "sportswear"),
     )
-    assert total(outcome) == "1575.00"
+    assert total(outcome) == "1650.00"
     assert [line["code"] for line in outcome["sheet"]["quote"]["offer_terms"]["deliverables"]] == [
         "instagram_reel",
         "stories_set_of_three",

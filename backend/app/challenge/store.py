@@ -265,6 +265,9 @@ class ChatStore:
                     or not publication_date_supported(proposed[0], today)
                 ):
                     raise Conflict("Send a new publication date after the exclusivity ends.")
+            elif current and current["status"] == "declined" and current.get("rejected_product"):
+                # The creator passed on a product, not on the brand: another product is welcome.
+                pass
             elif current and current["status"] in {"declined", "withdrawn"}:
                 raise Conflict(
                     "This negotiation has ended. Start a new conversation to discuss a different offer."

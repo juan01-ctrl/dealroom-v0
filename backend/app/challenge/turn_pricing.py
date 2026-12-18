@@ -47,7 +47,7 @@ ALTERNATIVE_FIT = Decimal("0.70")
 ALTERNATIVE_SEARCH_LIMIT = 4096
 
 
-FIRST_COUNTER_GAP = Decimal("0.15")
+FIRST_COUNTER_GAP = Decimal(0)
 
 
 COUNTER_STEP = Decimal(25)
@@ -271,6 +271,7 @@ def brand_sheet(sheet: dict | None) -> dict | None:
     view.pop("best_offers", None)
     view.pop("payment_countered", None)
     view.pop("pending_question", None)
+    view.pop("pending_term_changes", None)
     view.pop("pending_conditions", None)
     view["close_blocker"] = close_blocker(sheet)
     view.pop("reply_acts", None)
@@ -610,6 +611,8 @@ def first_counter(offered: Terms, budget: Decimal, policy: dict, source: str) ->
     list_total = Decimal(compute_quote(offered, policy, 0)["total"])
     lowest = floor_total(offered, policy)
     gap = Decimal(str(policy.get("first_counter_gap", FIRST_COUNTER_GAP)))
+    if gap <= 0:
+        return None
     if not lowest <= budget < list_total or list_total - budget > list_total * gap:
         return None
     midpoint = (budget + list_total) / 2
@@ -868,7 +871,34 @@ def units_for_budget(terms: Terms, code: str, policy: dict, budget: Decimal) -> 
     return best, compute_quote(scope, policy, 0)
 
 
-def screen(source, sheet: DealSheet, policy, now, voice, category_hint, *, prior=None, restated=False):
+def category_needs_review(proof, offered, policy, today):
+    """Compare the actual policy consequences of conflicting readings."""
+    if not proof or proof.verdict == "grounded":
+        return False
+    if proof.verdict == "restricted" or proof.multiple_products or len(proof.detected_codes) != 1:
+        return True
+    decision = policy_result(offered, policy, today)
+    # A grammar-confirmed prohibition or reservation remains binding.
+    if decision[0]:
+        return False
+    return any(
+        policy_result(offered.model_copy(update={"category": code}), policy, today) != decision
+        for code in (*proof.detected_codes, proof.code)
+    )
+
+
+def screen(
+    source,
+    sheet: DealSheet,
+    policy,
+    now,
+    voice,
+    category_hint,
+    *,
+    prior=None,
+    restated=False,
+    category_proof=None,
+):
     """Step 3b: decline blocked products and calendar conflicts; list policy exceptions.
 
     Returns a final result for a decline, otherwise a Screening.
@@ -891,6 +921,7 @@ def screen(source, sheet: DealSheet, policy, now, voice, category_hint, *, prior
     # Keep it unclassified on the sheet so a later message cannot turn it into a decline.
     review_category = (
         offered.category in blocked
+        or category_needs_review(category_proof, offered, policy, now.date())
         or (bool(blocked & grounded.keys()) and not (stated - GENERIC_CATEGORIES))
         # Read as restricted: quoted "a 'wellness device' you inhale" as an ordinary product
         # (live, 2026-12-16). The reader checked the quote; the creator decides.

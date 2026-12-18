@@ -12,6 +12,7 @@ from .grammar.categories import (
     categories_in,
     grounded_category_hint,
 )
+from .grammar.clauses import hypothetical_spans, inside
 from .grammar.common import current_message_text, first_match
 from .grammar.coverage import DURATION, adjacent_gap, unconsumed
 from .grammar.dates import date_evidence
@@ -1299,6 +1300,15 @@ def restates_formats(text: str, terms) -> bool:
     return bool(named) and named <= held
 
 
+def payment_mentions(source):
+    imagined = hypothetical_spans(source)
+    return [
+        match
+        for match in re.finditer(NET_PAYMENT, source, re.IGNORECASE)
+        if not inside(match.start(), imagined)
+    ]
+
+
 def term_patch(
     source,
     category_hint=None,
@@ -1325,7 +1335,7 @@ def term_patch(
         # An opening that scopes its own license ("Paid usage on the Reel only") points at the
         # package it states in the same message.
         try:
-            stated = Terms(deliverables=lines)
+            stated = Terms.model_validate({"deliverables": lines})
         except ValueError:
             stated = None
         if stated:
@@ -1362,7 +1372,7 @@ def term_patch(
             )
             stated, _ = detect_deliverables(plain)
             if stated:
-                baseline = Terms(deliverables=stated)
+                baseline = Terms.model_validate({"deliverables": stated})
         ambiguous = (
             scope_edit.reference is None
             and current
@@ -1466,7 +1476,7 @@ def term_patch(
         patch["content_language"] = next(iter(languages.items()))
     elif len(languages) > 1:
         unresolved.add("content_language")
-    payment = list(re.finditer(NET_PAYMENT, source, re.IGNORECASE))
+    payment = payment_mentions(source)
     # "We can't do net 30. Net 45?" rejects one term and proposes the other.
     proposed = [
         match

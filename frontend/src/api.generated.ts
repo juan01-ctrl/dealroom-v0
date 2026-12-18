@@ -502,6 +502,10 @@ export interface components {
             scope_alternative?: components["schemas"]["QuoteView"] | null;
             /** Reschedule After */
             reschedule_after?: string | null;
+            /** Rejected Product */
+            rejected_product?: {
+                [key: string]: unknown;
+            } | null;
             /** Brief Notes */
             brief_notes?: string[] | null;
         };

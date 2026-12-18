@@ -15,20 +15,25 @@ from evals.record_qwen import DESTINATION, MESSAGES, MODEL, PROFILES, context, f
 def test_recorded_qwen_reader_request_and_negotiation(name):
     recording = json.loads(DESTINATION.read_text())[name]
     message = MESSAGES[name]
-    assert TurnRead.model_validate_json(recording["content"])
+    requests = iter(recording["requests"])
 
     def respond(request):
         assert request.method == "POST" and request.url.path == "/api/chat"
-        assert fingerprint(request) == recording["request_sha256"], (
+        expected = next(requests)
+        assert fingerprint(request) == expected["request_sha256"], (
             "Qwen request changed, refresh the recording"
         )
-        return httpx.Response(200, json={"message": {"content": recording["content"]}})
+        frames = [{"message": {"content": chunk}, "done": False} for chunk in expected["chunks"]]
+        frames[-1].update(done=True, done_reason=expected["done_reason"])
+        return httpx.Response(200, content="".join(json.dumps(frame) + "\n" for frame in frames))
 
     async def read():
         async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
             return await model_reader(client, "local", MODEL)(context(message))
 
     raw = asyncio.run(read())
+    assert next(requests, None) is None
+    assert TurnRead.model_validate(raw) == TurnRead.model_validate(recording["reading"])
     policy = PROFILES["lucia"]
     now = datetime(2027, 1, 3, tzinfo=UTC)
     reading = validate_read(raw, message, policy["rates"], today=now.date())

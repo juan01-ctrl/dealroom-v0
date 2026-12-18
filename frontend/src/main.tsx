@@ -167,8 +167,11 @@ function App({ client }: { client: NegotiationApi }) {
   const previousAgreement = !!(chat?.agreement && chat.current_agreement_id
     && chat.agreement.id !== chat.current_agreement_id);
   const canReschedule = chat?.deal?.status === "declined" && !!chat.deal.reschedule_after;
+  // The creator passed on a product: the brand can still offer another one in this chat.
+  const canOfferAnother = chat?.deal?.status === "declined" && !!chat.deal.rejected_product;
   const ended = !!chat?.active_amendment_conversation_id || previousAgreement
-    || (chat?.deal?.status === "declined" && !canReschedule) || chat?.deal?.status === "withdrawn";
+    || (chat?.deal?.status === "declined" && !canReschedule && !canOfferAnother)
+    || chat?.deal?.status === "withdrawn";
   const amendmentComposer = role === "brand" && !!chat?.agreement && !ended;
   const chatId = chat?.id;
   const subscription = action || (chat?.waiting_for_creator ? "waiting" : null);
@@ -393,7 +396,9 @@ function App({ client }: { client: NegotiationApi }) {
           phase={chat.phase ?? null} agentLabel={`${recipient.split(" ")[0]}'s agent`} />
         {!action && canReschedule &&
           <p className="chat-status" role="status">Send a publication date after {chat.deal?.reschedule_after} to continue.</p>}
-        {!action && !canReschedule && (chat.deal?.status === "declined" || chat.deal?.status === "withdrawn") && !chat.agreement &&
+        {!action && canOfferAnother && role === "brand" &&
+          <p className="chat-status" role="status">Tell us about another product to continue.</p>}
+        {!action && !canReschedule && !canOfferAnother && (chat.deal?.status === "declined" || chat.deal?.status === "withdrawn") && !chat.agreement &&
           <p className="chat-status" role="status">This conversation has ended.</p>}
         {!action && chat.waiting_for_creator && <p className="chat-status" role="status">Waiting for creator review.</p>}
         {!action && chat.approval_expired && <p className="chat-status" role="status">Creator review expired. Send a message to request a fresh offer.</p>}

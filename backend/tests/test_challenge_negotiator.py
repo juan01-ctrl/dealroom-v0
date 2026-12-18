@@ -172,7 +172,7 @@ def test_turn_situation_names_only_numbers_the_brand_wrote_this_turn():
             "Lucía doesn't do Stories.",
             "go back to the Reel and add a set of 3 Stories",
             {},
-            "invalid_courtesy",
+            "negation",
         ),
         (
             "You came up to USD 600.",

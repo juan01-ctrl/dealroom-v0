@@ -21,11 +21,14 @@ from .reader import (
     normalize,
 )
 from .terms import (
+    RIGHTS_WORDS,
     Deliverable,
     Terms,
     term_patch,
 )
+from .turn_common import INFORMATION_EDIT as INFORMATION_EDIT
 from .turn_common import PRICE_PUSH, SENTENCE, authority_claim, bare_why, pushes_on_price
+from .turn_common import question_sentences as question_sentences
 from .turn_pricing import compute_quote, units_for_budget
 from .voice import LABELS, Voice
 
@@ -85,7 +88,7 @@ INFORMATION_TOPICS = {
     "rights_account": r"\b(?:whose account|which account|desde qu[eé] cuenta)\b(?=[^?]*\b(?:ads?|pauta)\b)",
     "rights_duration": r"\b(?:how long do (?:we|you) have (?:these|the) rights|cu[aá]nto dura la pauta)\b",
     "rights": (
-        r"\b(?:which usage rights"
+        r"\b(?:which usage rights|payment (?:terms|period|schedule)|plazo(?:s)? de pago"
         r"|(?:does (?:this|the) (?:quote|offer|package) include|is) (?:the )?(?:paid usage|whitelisting)"
         # "Does that include usage?", "¿Eso incluye la pauta?": what the standing offer covers.
         r"|(?:does|would|will) (?:that|this|it|the (?:quote|offer|package|price)) (?:include|cover)"
@@ -128,14 +131,6 @@ INFORMATION_RECAP = (
 )
 
 
-INFORMATION_EDIT = (
-    r"\b(?:add|remove|drop|replace|swap|switch|extend|reduce|change|increase|"
-    r"agreg\w*|sum\w*|quit\w*|cambi\w*)\b"
-    r"|\b(?:can we|could we|podemos|podr[ií]amos) (?:pay|pagar)\b"
-    r"|\b(?:budget|offer|presupuesto|oferta)\s*(?:is|of|es|de)?\s*(?:USD|US\$|\$)\s*\d"
-)
-
-
 def information_topic(source: str, offer_quotes=()) -> str | None:
     """Identify a question that leaves the brief and the negotiation state intact.
 
@@ -157,7 +152,9 @@ def information_topic(source: str, offer_quotes=()) -> str | None:
         None,
     )
     if not topic and any(
-        quoted_in(question, offer_quotes) for question, _ in question_sentences(source)
+        quoted_in(question, offer_quotes)
+        or (first_match(INCLUSION_QUESTION, question) and first_match(RIGHTS_WORDS, question))
+        for question, _ in question_sentences(source)
     ):
         topic = "rights"
     if not topic and questions and inclusion_request(source):
@@ -557,14 +554,6 @@ PROCESS = (
     r"|cu[aá]l(?:es)? (?:es|son|ser[ií]an?) (?:el |los )?(?:pr[oó]ximos?|siguientes?) pasos?"
     r"|qu[eé] necesit[aá]n? de (?:nosotros|m[ií])|por d[oó]nde (?:empezamos|arrancamos))\b"
 )
-
-
-def question_sentences(source: str) -> list[tuple[str, str]]:
-    """Each question in the message, with the sentence it belongs to."""
-    pairs = []
-    for sentence in re.split(r"(?<=[.!?])\s+", source):
-        pairs.extend((question, sentence) for question in re.findall(r"[^.!?¿]*[?]", sentence))
-    return pairs
 
 
 def before_closing(reply: str, addition: str, voice: Voice) -> str:

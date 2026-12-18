@@ -10,7 +10,6 @@ from test_challenge_approval import run
 from test_challenge_close import INTERPRET, confirm, headers, open_offer, snapshot
 from test_challenge_qualification import BASE, NOW, decide
 
-from app.challenge.negotiation import brand_sheet
 from app.challenge.terms import acceptance_target
 from evals.challenge import FIXTURES, comparisons, materialize
 
@@ -89,10 +88,15 @@ def test_explicit_withdrawal_ends_only_the_current_negotiation(message):
     ],
 )
 def test_bare_counters_with_a_range_or_unit_never_set_the_budget(message):
-    after = decide(message, previous=quoted())["sheet"]
-    assert after["status"] == "clarifying"
+    before = quoted()
+    outcome = decide(message, previous=before)
+    after = outcome["sheet"]
+    # The figure is asked about; the standing offer is not dropped for it.
+    assert after["status"] == "quoted"
+    assert after["quote"]["total"] == before["quote"]["total"]
     assert after["terms"]["brand_amount"] == "950.00"
     assert "brand_amount" in after["unresolved"]
+    assert "budget" in outcome["reply"] or "presupuesto" in outcome["reply"]
 
 
 @pytest.mark.parametrize(
@@ -289,10 +293,9 @@ def test_amendment_can_extend_usage_and_keep_the_original_exclusivity():
 def test_exact_counter_after_a_range_clarification_uses_the_published_price_stage():
     opening = decide(BASE + " Budget USD 850.")["sheet"]
     question = decide("How about 900–1,100?", previous=opening)["sheet"]
-    assert question["status"] == "clarifying"
-    assert question["quote"] is None
-    assert acceptance_target("Deal.", question) is None
-    assert "last_published_price" not in brand_sheet(question)
+    # The range is asked about; the standing offer stays (it is the price the reply restates).
+    assert question["quote"]["total"] == opening["quote"]["total"]
+    assert question["unresolved"] == ["brand_amount"]
 
     message = "Our single total budget is USD 1,100 for the Reel."
     direct = decide(message, previous=opening)["sheet"]
@@ -313,8 +316,8 @@ def test_repeated_budget_questions_keep_a_concession_without_compounding_it():
     prior = reduced
     for message in ("How about 900–1,100?", "Our options are USD 1,000 or USD 1,050."):
         prior = decide(message, previous=prior)["sheet"]
-        assert prior["status"] == "clarifying"
-        assert prior["quote"] is None
+        assert prior["status"] == "quoted"
+        assert prior["quote"]["total"] == "1150.00"
     result = decide("Our budget remains USD 1,100.", previous=prior)["sheet"]
     assert result["quote"]["total"] == "1150.00"
     assert result["stage"] == reduced["stage"]
@@ -345,8 +348,8 @@ def test_argentine_assent_requires_clear_agreement_with_the_amount(message, targ
 def test_zero_offer_needs_to_be_confirmed_as_product_only(message):
     previous = quoted()
     outcome = decide(message, previous=previous)
-    assert outcome["sheet"]["status"] == "clarifying"
-    assert outcome["sheet"]["quote"] is None
+    assert outcome["sheet"]["status"] == "quoted"
+    assert outcome["sheet"]["quote"]["total"] == previous["quote"]["total"]
     assert outcome["sheet"]["terms"]["brand_amount"] == previous["terms"]["brand_amount"]
     assert "product-only" in outcome["reply"]
     assert acceptance_target(message, previous) is None

@@ -29,6 +29,7 @@ from .reader import (
 )
 from .reader import (
     amount_in,
+    refusal_evidence,
     uncovered_terms,
 )
 from .terms import (
@@ -84,7 +85,7 @@ from .turn_questions import platforms_not_offered as platforms_not_offered
 from .turn_questions import priced as priced
 from .turn_questions import tool_answer as tool_answer
 from .turn_questions import working_answer as working_answer
-from .turn_reading import TermDiff, commercial_requirements, read_turn, turn_target
+from .turn_reading import TermDiff, commercial_requirements, product_turn, read_turn, turn_target
 from .turn_reading import TurnReading as TurnReading
 from .turn_reading import diff_against_offer as diff_against_offer
 from .turn_reading import labeled_notes as labeled_notes
@@ -103,6 +104,7 @@ from .turn_replies import (
     conditioned_proposal_turn,
     currency_reply,
     finish_reply,
+    off_deal_reply,
     plain_usage_choice,
     resume_paused,
     retired_proposal_turn,
@@ -207,6 +209,23 @@ def usage_choice_turn(source: str, prior: DealSheet, args, kwargs) -> dict | Non
 
 
 def negotiate(*args, **kwargs):
+    """Resolving an open scope always requires a fresh, separate confirmation."""
+    prior_gap = (kwargs.get("previous") or {}).get("scope_gap")
+    outcome = commercial_outcome(*args, **kwargs)
+    model = kwargs.get("model_reading")
+    proof = refusal_evidence(args[0], args[1], model)
+    intent = kwargs.get("intent")
+    if proof or intent in {"spam", "nonsense"}:
+        prior = DealSheet.model_validate(kwargs.get("previous") or {})
+        voice = Voice(args[2], outcome["sheet"].get("reply_language") or "en")
+        off_deal_reply(outcome, prior, proof, model, intent, voice)
+    if prior_gap or outcome["sheet"].get("scope_gap") or proof:
+        outcome.pop("accept", None)
+        outcome.pop("accept_amount", None)
+    return outcome
+
+
+def commercial_outcome(*args, **kwargs):
     """Apply brand restrictions even on early returns and preserved offers."""
     prior = DealSheet.model_validate(kwargs.get("previous") or {})
     source = current_message_text(args[0])
@@ -221,6 +240,9 @@ def negotiate(*args, **kwargs):
         trusted=not injected_spans(source),
     )
     outcome = negotiate_message(*args, **kwargs)
+    if outcome["sheet"].get("scope_gap"):
+        outcome["sheet"]["pending_conditions"] = [item.model_dump() for item in pending]
+        return outcome
     outcome = clarify_equal_prices(source, prior, outcome, args[2])
     if retired := retired_proposal_turn(source, prior, outcome, args[2]):
         return retired
@@ -355,7 +377,44 @@ def negotiate(*args, **kwargs):
     return outcome
 
 
-def negotiate_message(*args, **kwargs):
+def offer_survives_unread_amount(prior: DealSheet, outcome: dict, policy: dict) -> dict:
+    """An amount the turn could not read ("500 USDT", "200 EUR") is not a change to the deal.
+
+    The grammar leaves such a figure unresolved, which reopens the deal and drops the quote.
+    With an offer on the table and nothing else moved, the offer stands: the brand is asked for
+    the amount and told the offer is unchanged. A first turn, or a turn that changed other
+    terms, is left as it is."""
+    sheet = outcome["sheet"]
+    if (
+        prior.status != "quoted"
+        or not prior.quote
+        or sheet.get("status") != "clarifying"
+        or sheet.get("last_asked") != ["brand_amount"]
+    ):
+        return outcome
+
+    def other_terms(terms):
+        return {k: v for k, v in (terms or {}).items() if k != "brand_amount" and v is not None}
+
+    if other_terms(sheet.get("terms")) != other_terms(prior.terms.model_dump(mode="json")):
+        return outcome
+    language = sheet.get("reply_language") or prior.reply_language or "en"
+    reply = f"{outcome['reply'].strip()} {Voice(policy, language).offer_unchanged(prior.quote['total'])}"
+    # The question is open on the standing offer: the next turn can answer it.
+    kept = prior.model_copy(
+        update={
+            "reply_language": language,
+            "last_asked": ["brand_amount"],
+            "unresolved": sorted(set(prior.unresolved or []) | {"brand_amount"}),
+        }
+    )
+    return result(kept, prior.status, reply, tier=prior.tier) | {
+        "preserve_offer": True,
+        "fixed_reply": True,
+    }
+
+
+def negotiate_message(*args, **kwargs) -> dict:
     """Read the brand turn, price it, and close when the brand closed on the new terms."""
     previous = kwargs.get("previous")
     prior = DealSheet.model_validate(previous or {})
@@ -367,7 +426,10 @@ def negotiate_message(*args, **kwargs):
         previous = prior.model_copy(update={"pending_question": None}).model_dump(mode="json")
         kwargs = kwargs | {"previous": previous}
     outcome = read_and_price(*args, **kwargs)
+    if outcome["sheet"].get("scope_gap"):
+        return outcome
     outcome = currency_reply(source, prior, outcome, args[2])
+    outcome = offer_survives_unread_amount(prior, outcome, args[2])
     outcome = acknowledge_order_lookup(source, outcome, args[2], kwargs.get("language", "en"))
     if usage_inquiry(source, prior, outcome, kwargs.get("model_reading")):
         return ask_usage_choice(source, prior, outcome, args[2], kwargs.get("language", "en"))
@@ -393,23 +455,15 @@ def read_and_price(
     model_reading: ModelReading | None = None,
     last_reply: str | None = None,
     contract_acts: list | None = None,
-):
+) -> dict:
     """Read the brand turn once and share its term comparison with the workflow."""
     source = current_message_text(source)
     prior = DealSheet.model_validate(previous or {})
-    if prior.status == "declined" and not prior.reschedule_after:
-        # A decline for a category the creator does not work with is final. Nothing the brand
-        # sends afterwards ("Deal.", a budget, a new product) is read, priced or sent for review.
-        # A calendar decline is different: it carries the date from which a new brief is welcome.
-        reply_language = brand_reply_language(source, language, prior.reply_language)
-        return result(
-            prior.model_copy(
-                update={"reply_language": reply_language, "pending_question": None, "reply_acts": None}
-            ),
-            "declined",
-            Voice(policy, reply_language).decline_stands(),
-            tier=prior.tier,
-        ) | {"preserve_offer": True}
+    prior, previous, passed = product_turn(
+        source, prior, previous, policy, language, model_reading, category_hint
+    )
+    if passed:
+        return passed
     requirements = commercial_requirements(source, source_id, prior, model_reading)
     grammar_target = turn_target(source, previous, prior, scope_request or requirements, contract_acts)
     asked = prior.pending("close_offer")
@@ -463,6 +517,8 @@ def read_and_price(
         model_reading=model_reading,
         contract_decides=contract_acts is not None,
     )
+    if outcome["sheet"].get("scope_gap"):
+        return outcome
     if grammar_target == "alternative" and scope_request:
         outcome["source_offer"] = prior.offer_id
     quote_now = outcome["sheet"].get("quote") or {}
@@ -500,7 +556,7 @@ def read_and_price(
         outcome["reply"] = review_reply(source, voice, held, previous or {})
     noted = []
     escalated = outcome.pop("escalated", False)
-    if outcome.get("reply") or outcome.pop("questions_only", False):
+    if outcome.get("reply") or outcome.get("questions_only"):
         outcome["reply"], noted = cover_questions(
             source,
             voice,
@@ -530,11 +586,19 @@ def read_and_price(
         for invite in ("Is there room in the budget?", "¿Hay margen en el presupuesto?"):
             outcome["reply"] = outcome["reply"].replace(f" {invite}", "").replace(invite, "")
         again = bool(prior.authority_noted)
-        outcome["reply"] = f"{outcome['reply'].rstrip()} {voice.authority_notice(again=again)}".strip()
+        claimed = (
+            Decimal(model_reading.brand_amount)
+            if model_reading is not None
+            and model_reading.brand_amount_kind == "claim"
+            and model_reading.brand_amount
+            else None
+        )
+        notice = voice.authority_notice(again=again, claimed=claimed)
+        outcome["reply"] = f"{outcome['reply'].rstrip()} {notice}".strip()
         outcome["sheet"]["authority_noted"] = outcome["fixed_reply"] = True
     elif prior.authority_noted:
         outcome["sheet"]["authority_noted"] = True
-    finish_reply(outcome, prior, source, model_reading, intent, voice)
+    finish_reply(outcome, prior, model_reading, voice)
     if outcome.get("reply") and not outcome.get("accept"):
         outcome["reply"] = without_repeats(
             outcome["reply"],
@@ -622,7 +686,14 @@ def negotiate_turn(
         intent=intent,
         contract_decides=contract_decides,
     )
-    return with_package_note(turn, turn_outcome(turn, source_id, category_hint))
+    outcome = with_package_note(turn, turn_outcome(turn, source_id, category_hint))
+    if model_reading and (proof := model_reading.category_proof):
+        evidence = (outcome["sheet"].get("evidence") or {}).get("category") or {}
+        if proof.source_id is not None and evidence.get("text") == proof.evidence:
+            outcome["category_proof"] = proof.model_dump()
+    if model_reading and model_reading.item_evidence:
+        outcome["item_evidence"] = model_reading.item_evidence
+    return outcome
 
 
 def with_package_note(turn: Turn, outcome: dict) -> dict:

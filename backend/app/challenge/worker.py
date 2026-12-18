@@ -70,7 +70,8 @@ def model_checks(client, provider: str, model: str, api_key: str | None):
         reader.attempts = 3
         if provider == "claude":
             # A healthy turn on the hosted model takes a few seconds end to end.
-            reader.timeout_seconds = CLAUDE_READ_TIMEOUT_SECONDS
+            reader.adaptive_timeout = True
+            reader.timeout_seconds, reader.attempts = CLAUDE_READ_TIMEOUT_SECONDS, 2
         contract_mode = os.getenv("READING_CONTRACT", "off")
         if contract_mode in {"shadow", "on"}:
             # The reading contract reads every turn too: one more call a turn. In shadow only its
@@ -202,6 +203,7 @@ async def main():
             drafter=drafter,
             prompt_hash=prompt_fingerprint(),
         )
+        runtime["bounded"] = True
         runtime["production"] = os.getenv("DEALROOM_ENV") == "production"
         if runtime["production"]:
             mode = os.getenv("DEALROOM_PUBLICATION_MODE", "review_only")

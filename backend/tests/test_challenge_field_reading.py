@@ -40,8 +40,8 @@ def chat(messages, readings=None, profile="lucia"):
         ("we sell watches", {"code": "unlisted", "product": "watches", "quote": "we sell watches"}, "other"),
         ("es para una marca de relojes", {"code": "unlisted", "product": "relojes", "quote": "marca de relojes"}, "other"),
         ("we make running shoes", {"code": "fitness_apparel", "product": "running shoes", "quote": "running shoes"}, "fitness_apparel"),
-        # The product must be in the quote, and the quote in the message.
-        ("we sell watches", {"code": "unlisted", "product": "jewelry", "quote": "we sell watches"}, None),
+        # Legacy display labels are discarded. Only the source can name the product.
+        ("we sell watches", {"code": "unlisted", "product": "jewelry", "quote": "we sell watches"}, "other"),
         ("we sell watches", {"code": "unlisted", "product": "watches", "quote": "we sell clocks"}, None),
         ("1 Reel please", {"code": "unlisted", "product": "reel", "quote": "1 Reel"}, None),
     ],

@@ -236,7 +236,7 @@ def score(terms: Terms) -> int:
     )
 
 
-def result(sheet: DealSheet, status, reply, *, tier=0, candidate=None):
+def result(sheet: DealSheet, status, reply, *, tier: int | None = 0, candidate=None):
     data = sheet.dump() | {"status": status, "tier": tier}
     if candidate:
         data["review_reasons"] = list(candidate.reasons)
@@ -479,3 +479,19 @@ PRICE_PUSH = (
 
 
 SENTENCE = re.compile(r"(?<=[.!?])\s+")
+
+
+def question_sentences(source: str) -> list[tuple[str, str]]:
+    """Each question in the message, with the sentence it belongs to."""
+    pairs = []
+    for sentence in re.split(r"(?<=[.!?])\s+", source):
+        pairs.extend((question, sentence) for question in re.findall(r"[^.!?¿]*[?]", sentence))
+    return pairs
+
+
+INFORMATION_EDIT = (
+    r"\b(?:add|remove|drop|replace|swap|switch|extend|reduce|change|increase|"
+    r"agreg\w*|sum\w*|quit\w*|cambi\w*)\b"
+    r"|\b(?:can we|could we|podemos|podr[ií]amos) (?:pay|pagar)\b"
+    r"|\b(?:budget|offer|presupuesto|oferta)\s*(?:is|of|es|de)?\s*(?:USD|US\$|\$)\s*\d"
+)

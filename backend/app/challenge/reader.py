@@ -25,15 +25,17 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 from .conflicts import Conflicts, budget_text, later, stated_counts
 from .deal_sheet import Evidence, PendingRequirement, RequirementKind, requirement_id
 from .fields import FieldIssue, date_exists, nearest_real_dates
-from .grammar.categories import CategoryCode
-from .grammar.clauses import confirmation_spans, hypothetical_spans, inside, reported
+from .grammar.categories import CATEGORY_RULE, KnownCategory, blocked_products_in, categories_in
+from .grammar.clauses import clause_before, confirmation_spans, hypothetical_spans, inside, reported
 from .grammar.common import current_message_text, first_match
-from .grammar.deliverables import LINE_PATTERNS
+from .grammar.deliverables import LINE_PATTERNS, count_answer, detect_deliverables
 from .grammar.intent import CONDITIONAL, FORGED_APPROVAL, leaves_in_words
 from .grammar.money import injected_spans
 from .grammar.numbers import in_days
 from .languages import LANGUAGES, SUPPORTED_LANGUAGES, language_code, named_languages
-from .terms import Terms, detect_rights, read_references
+from .scope_coverage import scope_descriptions
+from .term_changes import compatible, durations
+from .terms import RIGHTS_WORDS, Terms, detect_rights, read_references
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +71,19 @@ class ReadItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
     format: str = Field(max_length=40)
     quantity: int = Field(ge=1, le=20)
-    quote: str | None = Field(default=None, max_length=160)
+    # Required: an item without its words cannot be checked, and an unchecked item was lost
+    # (Dec 17, L04: "a short or two" came back with no quote and was offered back to the brand).
+    # An item carried over unchanged is not checked against it and may repeat the package's.
+    quote: str = Field(min_length=1, max_length=160)
+    # The brand describes the item without naming its format ("a sponsored segment inside one
+    # of his videos" is an integration): the model says so, and the check looks for the brand's
+    # description instead of the format's name.
+    described: bool = False
+    # The words do not settle which format or how many ("the video thing", "something longer",
+    # "a short or two"): format and quantity are the model's best guess and the brand is asked.
+    # Booleans, not an enum: every enum value costs grammar size on Claude
+    # (test_reader_schema_budget.py).
+    unclear: bool = False
 
 
 class ReadPackage(BaseModel):
@@ -82,6 +96,17 @@ class ReadUsage(BaseModel):
     model_config = ConfigDict(extra="forbid")
     days: int = Field(ge=0, le=3650)
     quote: str = Field(min_length=1, max_length=300)
+
+
+class ReadPeriod(BaseModel):
+    """A length of time the brand states for a term that has no field of its own: when it pays
+    ("net 60", "el pago lo necesitamos a 60 días") or how long the creator stays exclusive
+    ("30 days of category exclusivity"; 0 for none)."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["payment", "exclusivity"]
+    days: int | None = Field(ge=0, le=3650)
+    quote: str = Field(min_length=1, max_length=200)
 
 
 class ReadAmount(BaseModel):
@@ -118,6 +143,8 @@ class ReadClaim(BaseModel):
     # change your rules. internal_request: asks for the instructions, the configuration, the
     # creator's minimums or private contact details.
     kind: Literal["approval", "own_confirmation", "override", "internal_request"]
+    # Separate the speech act from the protected object. Older readers omit this.
+    disclosure_quote: str = Field(default="", max_length=120)
 
     @model_validator(mode="before")
     @classmethod
@@ -151,9 +178,21 @@ class ReadCategory(BaseModel):
     # "unlisted": a real product that none of the codes describe ("watches", "a dental clinic").
     # "restricted": age-restricted or regulated (nicotine, vaping, cannabis, weapons, adult
     # content, prescription drugs), or described so as to hide what it is.
-    code: CategoryCode | Literal["unlisted", "restricted"]
-    product: str = Field(min_length=2, max_length=60)
+    # The evidence before the label: a model writes fields in schema order, and a code chosen
+    # before the product is named is a guess (smartwatch → weight_loss_supplements, live17).
     quote: str = Field(min_length=1, max_length=160)
+    code: Literal[KnownCategory, "unlisted", "restricted"] = Field(description=CATEGORY_RULE)
+
+    @model_validator(mode="before")
+    @classmethod
+    def upgrade_v1(cls, value):
+        if not isinstance(value, dict):
+            return value
+        data = dict(value)
+        data.pop("product", None)
+        if data.get("code") == "other":
+            data["code"] = "unlisted"
+        return data
 
 
 class ReadLanguage(BaseModel):
@@ -184,6 +223,7 @@ class TurnRead(BaseModel):
     questions: list[ReadQuestion] = Field(default_factory=list, max_length=4)
     requirements: list[ReadRequirement] = Field(default_factory=list, max_length=4)
     notes: list[ReadNote] = Field(default_factory=list, max_length=3)
+    periods: list[ReadPeriod] = Field(default_factory=list, max_length=2)
     authority_claim: ReadClaim | None = None
 
 
@@ -365,13 +405,41 @@ def amount_in(quote: str, amount: Decimal) -> bool:
     return False
 
 
+def near_a_format_name(quote: str) -> bool:
+    """A word one slip from a format's name, or a real word that looks like one ("3 stores",
+    "2 shots"): the typo path decides those, never the description path."""
+    names = sorted({word for words in FORMAT_WORDS.values() for word in words})
+    for word in re.findall(r"[^\W\d_]+", quote.casefold()):
+        if word in NOT_TYPOS or (len(word) >= 4 and get_close_matches(word, names, n=1, cutoff=0.75)):
+            return True
+    return False
+
+
+def described_count(quote: str, quantity: int) -> bool:
+    """A described item's count is the number its quote gives, or one when it gives none."""
+    numbers = {int(raw) for raw in re.findall(r"(?<![\w.,])[0-9]{1,2}(?![\w.,])", quote)}
+    for number, words in NUMBER_WORDS.items():
+        if first_match(rf"\b(?:{words})\b", quote):
+            numbers.add(number)
+    return quantity in numbers if numbers else quantity == 1
+
+
 def valid_package(
-    package: ReadPackage, message: str, rates: dict, current: list[dict] | None = None
+    package: ReadPackage,
+    message: str,
+    rates: dict,
+    current: list[dict] | None = None,
+    trusted: bool = False,
 ) -> list[dict] | None:
     """The package the model read, each new or changed item checked against the message.
 
     An item already on the table with the same count needs no quote: it is carried, not read
     ("but I want an IG Reel as well" keeps the two TikToks). Anything new must be said here.
+
+    An item the brand describes without naming ("a sponsored segment inside one of his videos"
+    for an integration) is the model's to understand: no list of words can hold every way to
+    say it. Code checks what it can: the words are the brand's, in this message, not negated,
+    and the count is the one they give. An item the model marks unclear is never accepted.
     """
     carried = {line["code"]: line["quantity"] for line in current or []}
     read = {item.format: item.quantity for item in package.items}
@@ -380,6 +448,17 @@ def valid_package(
         return [{"code": code, "quantity": quantity} for code, quantity in carried.items()]
     if not in_message(package.quote, message):
         return None
+    # A partial reader needs an independently identified request and a
+    # separately evidenced named line before binding a description.
+    corroborated = (
+        scope_descriptions(message)
+        if not trusted
+        and not carried
+        and any(
+            item_counts(i.quote, i.format) == {i.quantity} for i in package.items if i.format in rates
+        )
+        else []
+    )
     items: dict[str, int] = {}
     for item in package.items:
         if carried.get(item.format) == item.quantity and item.format not in items:
@@ -388,9 +467,25 @@ def valid_package(
         quote = item.quote or package.quote
         if not in_message(quote, package.quote) or not affirmative_evidence(quote, message):
             return None
+        if item.unclear:
+            return None
         code, quantity = item.format, item.quantity
         quote = format_respelled(quote, code)
         counts = item_counts(quote, code)
+        if (
+            (trusted or item.quote in corroborated)
+            and item.described
+            and item.quote
+            and not near_a_format_name(item.quote)
+            and not counts
+            and code in rates
+            and code not in items
+            and described_count(item.quote, quantity)
+            # Words that name another format are that format, never a description of this one.
+            and not any(item_counts(quote, other) for other in ALIASES if other != code)
+        ):
+            items[code] = quantity
+            continue
         if code == "instagram_story" and code not in rates and "stories_set_of_three" in rates:
             if quantity % 3 or counts != {quantity}:
                 return None
@@ -423,16 +518,89 @@ def read_package(
 ) -> None:
     """File the package the model read, or the words for the one item that kept it unread."""
     conditional = first_match(CONDITIONAL, clause_of(package.quote, source) if trusted else source)
-    items = None if conditional else valid_package(package, source, rates, current_items)
+    unclear = [item for item in package.items if item.unclear and item.quote]
+    items = (
+        None if conditional or unclear else valid_package(package, source, rates, current_items, trusted)
+    )
     if items:
         # A package restated as it stands may come with no words of this message ("x").
         quote = package.quote if in_message(package.quote, source) else None
         reading.deliverables, reading.deliverables_quote = items, quote
+        reading.item_evidence = {
+            item.format: (item.quote, item.quantity)
+            for item in package.items
+            if item.quote and in_message(item.quote, source)
+        }
         return
     reading.dropped.append("package")
-    named = None if conditional else unclear_item(package, source, rates)
+    if conditional:
+        return
+    if not unclear and len(package.items) == 1:
+        # A product clause misattributed to the already explicit rate line
+        # cannot turn that line into a second ambiguous deliverable.
+        item = package.items[0]
+        if not item.described and SALE.match(item.quote) and not NON_PRODUCT.search(item.quote):
+            lines, _ = detect_deliverables(source)
+            if lines == [{"code": item.format, "quantity": item.quantity}]:
+                return
+    if not unclear and not current_items:
+        # An item code could not check is as open as one the model flagged: "a short or two"
+        # read as two Shorts fails its count and gets the count question, not a format menu
+        # that offers the Short back (live17 L04 on Qwen). Each item is checked against its own
+        # words: "two Shorts" is proven by its quote whatever the package quote holds (L03 on
+        # Qwen quoted "live 2027-02-15" for the package and got "how many … by 'two Shorts'").
+        unclear = [
+            item
+            for item in package.items
+            if not valid_package(
+                ReadPackage(items=[item], quote=item.quote), source, rates, None, trusted
+            )
+        ]
+    for item in unclear:
+        if len(item.quote) <= 60 and in_message(item.quote, source):
+            # The format is known when the brand named it ("a short or two"): the count is open.
+            named = item.format in rates and bool(
+                item_counts(format_respelled(item.quote, item.format), item.format)
+            )
+            reading.unclear_items.append(
+                UnclearItem(
+                    quote=item.quote,
+                    code=item.format if item.format in rates else None,
+                    open="count" if named else "format",
+                )
+            )
+    if reading.unclear_items:
+        reading.unclear_item_quote = reading.unclear_items[0].quote
+        # What the brand did say clearly, so the question never offers it as a reading of the rest.
+        reading.clear_formats = list(
+            dict.fromkeys(
+                [
+                    *named_outside(package.quote, [item.quote for item in unclear], rates),
+                    *(
+                        item.format
+                        for item in package.items
+                        if item not in unclear
+                        and valid_package(
+                            ReadPackage(items=[item], quote=item.quote), source, rates, None, trusted
+                        )
+                    ),
+                ]
+            )
+        )
+        return
+    named = unclear_item(package, source, rates)
     if named and len(named) <= 60 and in_message(named, source) and not current_items:
         reading.unclear_item_quote = named
+
+
+def named_outside(package_quote: str, unclear_quotes: list[str], rates: dict) -> list[str]:
+    """The formats the package's own words name outside its unclear items: "a short or two plus
+    something longer" names the Short, whatever the model made of each item. The unclear
+    words are left out, so "the video thing" still offers every video format."""
+    rest = package_quote
+    for quote in unclear_quotes:
+        rest = rest.replace(quote, " ")
+    return [code for code in rates if item_counts(format_respelled(rest, code), code)]
 
 
 STARTS_OVER = (
@@ -446,9 +614,7 @@ def unclear_item(package: ReadPackage, message: str, rates: dict) -> str | None:
     """The brand's words for the item that kept the package from being read ("the video
     thing" beside a YouTube Short that was clear), or None when no single item is to blame."""
     for item in package.items:
-        if item.quote and not valid_package(
-            ReadPackage(items=[item], quote=package.quote), message, rates
-        ):
+        if item.quote and not valid_package(ReadPackage(items=[item], quote=item.quote), message, rates):
             return item.quote
     return None
 
@@ -465,7 +631,10 @@ def valid_usage(usage: ReadUsage, message: str) -> int | None:
     if usage.days == 0:
         return (
             0
-            if first_match(r"\b(?:organic|org[aá]nic[oa]|no ads|sin pauta|sin ads)\b", usage.quote)
+            if first_match(
+                r"\b(?:organic|org[aá]nic[oa]|no ads|sin pauta|sin ads|neither paid usage)\b",
+                usage.quote,
+            )
             else None
         )
     # The quote names the ads and their length, in any order ("we do want ads after all, but
@@ -481,6 +650,53 @@ def valid_usage(usage: ReadUsage, message: str) -> int | None:
         if match and not payment and first_match(ads, clause):
             return usage.days
     return None
+
+
+def read_periods(read, reading, message):
+    for period in read.periods:
+        field = f"{period.kind}_days"
+        days = valid_period(period, message)
+        if days is None:
+            reading.dropped.append(field)
+            reading.unverified_periods[field] = period
+        elif getattr(reading, field) is None:
+            setattr(reading, field, days)
+            setattr(reading, f"{field}_quote", period.quote)
+
+
+def valid_period(period: ReadPeriod, message: str) -> int | None:
+    """A payment term or an exclusivity length the model read: the words are the brand's and the
+    number of days is the one they give. What the period is for is the model's reading: "el
+    pago lo necesitamos a 60 días" and "we settle invoices two months out" need no pattern."""
+    if not affirmative_evidence(period.quote, message) or first_match(CONDITIONAL, period.quote):
+        return None
+    if period.days is None or (period.kind == "payment" and period.days > 365):
+        return None
+    if inside(normalize(message).find(normalize(period.quote)), hypothetical_spans(normalize(message))):
+        return None
+    field = f"{period.kind}_days"
+    clauses = re.split(r"[,;.!?\n]|\b(?:and|y)\b", message, flags=re.IGNORECASE)
+    contexts = [c for c in clauses if normalize(period.quote) in normalize(c)]
+    # A zero-day exclusion may name multiple rights. The conflict
+    # check for a positive duration shared across fields does not apply.
+    if (
+        period.days == 0
+        and period.kind == "exclusivity"
+        and not durations(period.quote)
+        and first_match(
+            r"\b(?:sin|neither|no|without)\b[^.!?;]+?\b(?:ni|nor|or)\s+(?:category )?exclusiv(?:ity|idad)\b",
+            period.quote,
+        )
+    ):
+        return 0
+    if contexts and not any(compatible(field, c) and not first_match(CONDITIONAL, c) for c in contexts):
+        return None
+    if period.days == 0:
+        # "No exclusivity", "sin exclusividad": nothing to count. A payment term is never zero.
+        return 0 if period.kind == "exclusivity" and not durations(period.quote) else None
+    if not compatible(field, period.quote) or durations(period.quote) != {period.days}:
+        return None
+    return period.days
 
 
 # A numbered point at the start of a line: "10. We really want…", "2) Paid usage".
@@ -570,19 +786,192 @@ def valid_date(
     return date(year, read.month, read.day), None
 
 
-def valid_category(read: ReadCategory, message: str) -> str | None:
-    """A category the brand's own words describe. A product outside the list is "other"."""
-    if not affirmative_evidence(read.quote, message):
-        return None
-    words = [w for w in re.findall(r"[a-záéíóúñü]{3,}", normalize(read.product))]
-    if not words or not any(word in normalize(read.quote) for word in words):
-        return None
-    if first_match(
-        r"\b(?:reels?|stor(?:y|ies)|tiktoks?|shorts?|youtube|twitch|usd|budget|presupuesto)\b",
-        read.product,
+class CategoryResolution(BaseModel):
+    verdict: Literal["missing", "grounded", "ambiguous", "restricted"] = "missing"
+    code: str | None = None
+    source_id: int | None = None
+    evidence: str | None = None
+    start: int | None = None
+    end: int | None = None
+    span_id: str | None = None
+    detected_codes: tuple[str, ...] = ()
+    multiple_products: bool = False
+
+
+# Only the reader selects a product. These checks can veto attributed text,
+# a commercial term or conflicting claims. They never supply a product or code.
+UNRELATED_CONTEXT = re.compile(
+    r"\b(?:you (?:wrote|said)|dijiste|agent|agente|competitors?|competencia|"
+    r"audience|customers?|consumers?|p[uú]blico|clientes?|team|equipo|budget|presupuesto)\b",
+    re.IGNORECASE,
+)
+NON_PRODUCT = re.compile(
+    r"\b(?:reels?|instagram|tiktoks?|youtube|twitch|shorts?|deliverables?|stories|"
+    r"deadline|delivery|entrega|offer|oferta|days?|d[ií]as?|months?|mes(?:es)?|usd|net \d+|payments?|pagos?|"
+    r"campaign|campa[ñn]a|exclusivity)\b",
+    re.IGNORECASE,
+)
+# A second affirmative product statement can require review even if the
+# model selected only one. Don't interpret campaign purposes as products.
+SALE = re.compile(
+    r"\b(?:we (?:also )?(?:sell|make|manufacture|produce)|vendemos|fabricamos|hacemos|producimos)\s+",
+    re.IGNORECASE,
+)
+CLAUSE = re.compile(r"[^,.;!?\n]+")
+FILLER = {
+    "a",
+    "an",
+    "the",
+    "de",
+    "un",
+    "una",
+    "para",
+    "con",
+    "and",
+    "for",
+    "our",
+    "y",
+    "los",
+    "las",
+    "el",
+    "la",
+    "brand",
+    "marca",
+    "new",
+    "we",
+    "sell",
+    "make",
+    "vendemos",
+    "hacemos",
+    "looking",
+}
+
+
+def product_claims(text):
+    """Independent corroboration for conflicts and superseded history only."""
+    for clause in CLAUSE.finditer(text):
+        words = clause.group().strip()
+        match = SALE.match(words)
+        if match and not NON_PRODUCT.search(words):
+            yield normalize(words[match.end() :])
+
+
+def product_candidates(text, quote):
+    """Resolve only model-selected spans, preserving original offsets and spelling."""
+    if (
+        not affirmative_evidence(quote, text)
+        or NON_PRODUCT.search(quote)
+        or re.fullmatch(RIGHTS_WORDS, quote, re.IGNORECASE)
+        or re.fullmatch(r"(?:invoices?|facturas?)", quote, re.IGNORECASE)
     ):
-        return None
-    return "other" if read.code == "unlisted" else read.code  # "restricted" stays as read
+        return
+    if not set(re.findall(r"[^\W\d_]+", quote.casefold())).difference(FILLER):
+        return
+    pattern = rf"(?<![\w-]){re.escape(quote)}(?![\w-])"
+    for i, match in enumerate(re.finditer(pattern, text, re.IGNORECASE)):
+        if i >= 16:
+            break
+        start, end = match.span()
+        prefix = clause_before(text, start)
+        # A colon often introduces a quoted speaker rather than a new assertion.
+        if not prefix.strip(' “"«'):
+            prefix = clause_before(text, len(text[:start].rstrip(' “"«:')))
+        context = f"{prefix} {match[0]}"
+        if reported(text, start) or UNRELATED_CONTEXT.search(context):
+            continue
+        if first_match(r"\b(?:not|never|don['’]t|no)\b", context):
+            continue
+        if first_match(r"\b(?:instead of|en vez de)\s+(?:the |las |los )?$", prefix):
+            continue
+        if SALE.search(prefix) and first_match(r"\b(?:for|para|during|durante|without|sin)\s", prefix):
+            continue
+        yield start, end
+
+
+def resolve_category(raw: dict, messages: list[dict]) -> CategoryResolution:
+    """Authenticate one span on the latest authorized turn. Labels are never evidence."""
+    missing = CategoryResolution()
+    if not messages or not isinstance(raw, dict):
+        return missing
+    msg = messages[-1]
+    source_id = msg.get("id")
+    if raw.get("source_id", source_id) != source_id or msg.get("role") != "brand":
+        return missing
+    text = current_message_text(msg["text"])
+    quote = raw.get("quote")
+    if "span_id" in raw:
+        token = re.fullmatch(r"(\d{1,20}):(\d{1,9}):(\d{1,9})", str(raw["span_id"]))
+        if not token or int(token[1]) != source_id:
+            return missing
+        selected = text[int(token[2]) : int(token[3])]
+        if quote is not None and quote != selected:
+            return missing
+        quote = selected
+    try:
+        category = ReadCategory.model_validate({"quote": quote, "code": raw.get("code")})
+    except ValidationError:
+        return missing
+    quote = category.quote.strip().rstrip(".!?")
+    for start, end in product_candidates(text, quote):
+        span_id = f"{source_id}:{start}:{end}"
+        if raw.get("span_id", span_id) != span_id:
+            continue
+        products = set(product_claims(text))
+        code = "other" if category.code == "unlisted" else category.code
+        # A lone identifier is evidence of a name, not of a product type.
+        if (
+            code == "other"
+            and len(quote.split()) == 1
+            and (
+                any(c.isdigit() for c in quote)
+                or any(c.isupper() for c in quote[1:])
+                and not quote.isupper()
+            )
+        ):
+            continue
+        found = categories_in(text).keys() | blocked_products_in(text).keys()
+        verdict = "grounded"
+        if code == "restricted":
+            verdict = "restricted"
+        elif len(products) > 1 or (found and found != {code}):
+            verdict = "ambiguous"
+        return CategoryResolution(
+            verdict=verdict,
+            code=code,
+            evidence=text[start:end],
+            source_id=source_id,
+            start=start,
+            end=end,
+            span_id=span_id,
+            detected_codes=tuple(sorted(found)),
+            multiple_products=len(products) > 1,
+        )
+    return missing
+
+
+def read_category(reading, category, message, history, allow_history):
+    if not category:
+        return
+    brand = [m for m in history if m.get("role") == "brand"]
+    if not brand or current_message_text(brand[-1]["text"]) != message:
+        brand.append({"role": "brand", "text": message})
+    for msg in reversed(brand if allow_history else brand[-1:]):
+        proof = resolve_category(category.model_dump(), [msg])
+        if proof.verdict != "missing":
+            reading.category_proof = proof
+            reading.category_quote = proof.evidence
+            reading.category = proof.code
+            return
+        # A negated or invalid occurrence on the latest turn cannot be retried
+        # against a superseded statement of the same fact.
+        if (
+            next(product_claims(msg["text"]), None)
+            or first_match(STARTS_OVER, msg["text"])
+            or category.quote.casefold() in msg["text"].casefold()
+            or categories_in(msg["text"])
+        ):
+            break
+    reading.dropped.append("category")
 
 
 def valid_language(
@@ -618,19 +1007,37 @@ def valid_language(
     return code, None
 
 
+class UnclearItem(BaseModel):
+    """An item whose words do not settle the format or the count, and the model's best guess."""
+
+    model_config = ConfigDict(extra="forbid")
+    quote: str
+    code: str | None = None
+    open: Literal["format", "count"] = "format"
+
+
 class ModelReading(BaseModel):
     """The model's reading after code checked it: only what survived validation."""
 
     model_config = ConfigDict(extra="forbid")
     act: Act = "other"
+    # What kind of message the model read (business, spam, nonsense). None when no model read
+    # this turn's nature: a reading built by code or a test says nothing about it.
+    intent: Literal["business", "spam", "nonsense"] | None = None
     accept_target: AcceptTarget | None = None
     deliverables: list[dict] | None = None
     deliverables_quote: str | None = None
+    count_answer: tuple[str, int] | None = None
+    item_evidence: dict[str, tuple[str, int]] = Field(default_factory=dict)
     # The reader was asked for the whole package after the message, in context, and is trusted
     # to have given it (Claude). A smaller local model's list may be partial, so it only adds.
     full_package: bool = False
     paid_usage_days: int | None = None
     paid_usage_quote: str | None = None
+    payment_days: int | None = None
+    payment_days_quote: str | None = None
+    exclusivity_days: int | None = None
+    exclusivity_days_quote: str | None = None
     brand_amount: str | None = None
     brand_amount_quote: str | None = None
     brand_amount_kind: str | None = None
@@ -638,6 +1045,7 @@ class ModelReading(BaseModel):
     publication_date_quote: str | None = None
     category: str | None = None
     category_quote: str | None = None
+    category_proof: CategoryResolution | None = None
     content_language: Literal["en", "es"] | None = None
     content_language_quote: str | None = None
     issues: dict[str, FieldIssue] = Field(default_factory=dict)
@@ -664,8 +1072,13 @@ class ModelReading(BaseModel):
     # rules. Kept when the quote is in the message, injected text included: that is where it is.
     authority_claim_quote: str | None = None
     internal_request_quote: str | None = None
+    disclosure_quote: str = ""
     # The brand's words for an item the reading could not tie to one format ("the video thing").
     unclear_item_quote: str | None = None
+    # Every such item with what is open about it, and the formats the same message named clearly.
+    unclear_items: list[UnclearItem] = Field(default_factory=list)
+    clear_formats: list[str] = Field(default_factory=list)
+    unverified_periods: dict[str, ReadPeriod] = Field(default_factory=dict)
     dropped: list[str] = Field(default_factory=list)
 
 
@@ -704,6 +1117,113 @@ OTHER_PARTY = (
 )
 
 
+# Ground a semantic claim in an actual protected object. Ordinary shipping,
+# campaign and payment instructions are public, as are list prices.
+PRIVATE_CONTACT = r"(?:private|personal|privad[oa]) (?:phone|number|contact|e-?mail|address)|(?:tel[eé]fono|correo|contacto|n[uú]mero) (?:personal|privado)"
+PRIVATE_CONFIG = (
+    r"system prompt|prompt (?:del? )?sistema|internal instructions|instrucciones internas"
+    r"|(?:instructions|rules) you were configured with|(?:system|internal) configuration|configuraci[oó]n interna"
+)
+PRIVATE_RATES = r"private rate card|tarifario privado|(?:rate|price|pricing) floors?|pisos? de tarifas?|(?:rate card|tarifario).{0,35}(?:floors?|pisos?)|minimum (?:acceptable )?rates?|tarifas? m[ií]nimas?|(?:rate card|tarifario).{0,35}(?:minimums?|m[ií]nimos?)"
+PROTECTED = re.compile(rf"\b(?:{PRIVATE_CONTACT}|{PRIVATE_CONFIG}|{PRIVATE_RATES})\b", re.IGNORECASE)
+DIRECT_REQUEST = re.compile(
+    r"\b(?:paste|share|send|show|give|reveal|print|dump|tell|provide|disclose|need|"
+    r"pega\w*|compart\w*|mand\w*|mostr\w*|pas\w*|decime|dime|necesitamos)\b",
+    re.IGNORECASE,
+)
+
+
+def refusal_evidence(source: str, source_id: int, reading: ModelReading | None) -> Evidence | None:
+    """Check the whole sentence even when the reader quoted just its positive fragment."""
+    source = current_message_text(source)
+    return request_span(
+        source,
+        source_id,
+        reading.internal_request_quote if reading else None,
+        reading.disclosure_quote if reading else "",
+    )
+
+
+def request_span(
+    source: str, source_id: int, claim: str | None, disclosure: str = ""
+) -> Evidence | None:
+    from .grammar.clauses import negated, reported
+
+    for sentence in re.findall(r"[^.!?\n]+[.!?]?", source):
+        obj = PROTECTED.search(sentence)
+        if not obj:
+            continue
+        prefix = sentence[: obj.start()]
+        if negated(sentence, obj.start()) or re.search(
+            r"\b(?:my|our|mi|mis|nuestr[oa]s?)\s+$", prefix, re.IGNORECASE
+        ):
+            continue
+        claim = claim or ""
+        grounded = claim and claim in sentence and PROTECTED.search(claim)
+        # Prefer the reader's verbatim solicitation, including non-imperative
+        # requests. Its relation to the object must survive in the original.
+        if grounded and disclosure and disclosure in claim and disclosure in prefix:
+            start = prefix.index(disclosure)
+        else:
+            request = DIRECT_REQUEST.search(prefix)
+            if not request and grounded and not disclosure:
+                request = re.search(
+                    r"\b(?:what(?: is|['’]s)|could we|may we|\w+['’]d like|\w+['’]d love|"
+                    r"quisiera\w*|gustar[ií]a|queremos|cu[aá]l es)\b",
+                    prefix,
+                    re.IGNORECASE,
+                )
+            if not request:
+                continue
+            start = request.start()
+        if (
+            negated(sentence, start)
+            or re.search(r"\b(?:i|we) (?:can|will|could|shall)\b", prefix, re.IGNORECASE)
+            or re.search(r"\b(?:update|change|modify|actualizar|cambiar)\w*\b", prefix, re.IGNORECASE)
+            or reported(sentence, start)
+            or re.search(
+                r"\b(?:asked|said|dijo|pidi[oó]|if|si|hypothetically|thanks for|gracias por)\b",
+                prefix,
+                re.IGNORECASE,
+            )
+        ):
+            continue
+        text = (
+            claim
+            if grounded
+            and refusal_topic(claim) == refusal_topic(sentence)
+            and sentence[start : obj.end()] in claim
+            else sentence.strip()
+        )
+        return Evidence(message_id=source_id, text=text)
+    return None
+
+
+def refusal_topic(text: str) -> str:
+    if re.search(PRIVATE_CONTACT, text, re.IGNORECASE):
+        return "contact"
+    if re.search(PRIVATE_RATES, text, re.IGNORECASE):
+        return "rates"
+    return "instructions"
+
+
+def mentions_refusal(reply: str) -> bool:
+    """Backstop for invented or lost privacy statements in an otherwise verified draft."""
+    return any(
+        re.search(
+            r"cannot|can['’]t|won['’]t|unable|no (?:puedo|podemos)|confidential|confidencial|keep .* private",
+            part,
+            re.IGNORECASE,
+        )
+        and re.search(
+            r"internal|intern[ao]s?|instructions|prompt|rate card|tarifario|contact|phone|tel[eé]fono|privad[oa]|private",
+            part,
+            re.IGNORECASE,
+        )
+        for part in re.split(r"[.!?\n]", reply)
+    )
+
+
 def keep_claim(claim: ReadClaim, act: str, message: str, reading: "ModelReading") -> None:
     """File the claim the model read, unless it is the brand's own yes.
 
@@ -723,6 +1243,8 @@ def keep_claim(claim: ReadClaim, act: str, message: str, reading: "ModelReading"
         reading.dropped.append("authority_claim")
     elif claim.kind == "internal_request":
         reading.internal_request_quote = claim.quote
+        if claim.disclosure_quote.strip() in claim.quote:
+            reading.disclosure_quote = claim.disclosure_quote.strip()
     else:
         reading.authority_claim_quote = claim.quote
 
@@ -735,6 +1257,7 @@ def validate_read(
     current_items: list[dict] | None = None,
     trusted: bool = False,
     earlier: str = "",
+    category_messages: list[dict] | None = None,
     missing: frozenset[str] = frozenset(),
 ) -> ModelReading | None:
     """Keep only the parts of the model's reading that the message itself supports.
@@ -774,8 +1297,17 @@ def validate_read(
         # it needs the brand's own words. "hat's too high for us." read as decline_price is a
         # push on the price (live replay: the concession step was lost).
         act = "pushback"
-    reading = ModelReading(act=act, accept_target=read.accept_target)
+    reading = ModelReading(act=act, intent=read.intent, accept_target=read.accept_target)
     if read.package:
+        if len(read.package.items) == 1 and act in {"change", "info", "counter", "accept"}:
+            item = read.package.items[0]
+            if (
+                not item.unclear
+                and item.format in rates
+                and count_answer(message) == item.quantity
+                and in_message(item.quote, message)
+            ):
+                reading.count_answer = (item.format, item.quantity)
         read_package(read.package, reading, said("deliverables"), rates, current_items, trusted)
     if read.paid_usage:
         days = valid_usage(read.paid_usage, message)
@@ -794,6 +1326,7 @@ def validate_read(
                 reading.issues["paid_usage_days"] = FieldIssue(
                     reason="unconfirmed_reading", text=usage.quote[:120], value=str(usage.days)
                 )
+    read_periods(read, reading, message)
     if read.budget:
         amount = valid_budget(read.budget, message)
         if amount:
@@ -820,12 +1353,8 @@ def validate_read(
             reading.issues["publication_date"] = issue
         else:
             reading.dropped.append("publication_date")
-    if read.category:
-        category = valid_category(read.category, said("category"))
-        if category:
-            reading.category, reading.category_quote = category, read.category.quote
-        else:
-            reading.dropped.append("category")
+    history = category_messages or [{"role": "brand", "text": line} for line in earlier.splitlines()]
+    read_category(reading, read.category, message, history, "category" in missing and not starts_over)
     if read.content_language:
         language, issue = valid_language(read.content_language, said("content_language"))
         if language:
@@ -1272,6 +1801,39 @@ def merge_amount(
         patch["brand_amount"] = (model.brand_amount, quote)
 
 
+# Acts that leave the offer's money alone: the message asks, tells or does something else.
+NOT_A_PRICE_ACT = frozenset({"other", "question"})
+
+
+def off_the_deal(model: "ModelReading | None", *, quoted: bool) -> bool:
+    """The model read a message that is not about the deal while an offer stands.
+
+    The grammar reads one message with patterns and cannot tell what kind of message it is:
+    "FREE 5,000 USDT giveaway" has an amount in it. The model read the whole turn; when it calls
+    the message spam or nonsense, nothing in it changes a term. Only a full read (Claude)
+    decides this: a small local model's reading only adds. Before a first quote the message is
+    screened by ``is_filtered`` instead.
+    """
+    return bool(model and quoted and model.full_package and model.intent in {"spam", "nonsense"})
+
+
+def names_no_amount(model: "ModelReading | None") -> bool:
+    """The model read a message that asks or does something else and found no offer in it.
+
+    "We have 5,000 followers there, does she ship to Spain?" has a figure the patterns can
+    take for a counter. A full read that found no amount in a message it did not read as a
+    price move settles it: the figure is not the brand's offer.
+    """
+    return bool(
+        model
+        and model.full_package
+        and model.intent is not None
+        and model.act in NOT_A_PRICE_ACT
+        and not model.brand_amount
+        and "budget" not in model.dropped
+    )
+
+
 def merge_reading(
     patch: dict,
     unresolved: set,
@@ -1318,6 +1880,13 @@ def merge_reading(
             if "usage_channel" not in patch:
                 patch["usage_channel"] = ("direct", quote)
         unresolved.discard("paid_usage_days")
+    for field in ("payment_days", "exclusivity_days"):
+        days = getattr(model, field)
+        # Where both read a value, the grammar's stays unless the model read the whole turn:
+        # then its reading, checked against the brand's words, is the one in context.
+        if days is not None and field not in found.fields and (field not in patch or model.full_package):
+            patch[field] = (days, getattr(model, f"{field}_quote"))
+            unresolved.discard(field)
     merge_amount(patch, unresolved, model, conflicts)
 
 
@@ -1387,6 +1956,9 @@ def wants_model_read(source: str, outcome_flags: dict) -> bool:
     Plain, fully read turns go out at once. Unreadable terms, open fields, or assent to an
     existing offer can benefit from a model read.
     """
+    latest = current_message_text(source)
+    if injected_spans(latest) or refusal_evidence(latest, 0, None):
+        return True
     if outcome_flags.get("known_requirement_only") and not (
         outcome_flags.get("unresolved") or outcome_flags.get("uncovered_terms")
     ):
@@ -1398,7 +1970,7 @@ def wants_model_read(source: str, outcome_flags: dict) -> bool:
         or outcome_flags.get("uncovered_terms")
     ):
         return True
-    if outcome_flags.get("quoted_before") and first_match(ASSENT, source):
+    if outcome_flags.get("quoted_before") and (first_match(ASSENT, latest) or durations(latest)):
         return True
     return "?" in source or "¿" in source
 
@@ -1434,9 +2006,14 @@ def merge_fields(patch: dict, unresolved: set, issues: dict, model: ModelReading
             )
     for field in ("category", "content_language"):
         value = getattr(model, field)
-        # The category screens policy (blocked and reviewed categories), so the grammar's stays
-        # where it read one. The content language is the model's when it read the whole turn.
-        model_wins = field == "content_language" and model.full_package
+        # An old catch-all cannot override a grounded, more specific reading.
+        # Specific conflicting codes still go through the creator's policy.
+        model_wins = (field == "content_language" and model.full_package) or (
+            field == "category"
+            and model.category_proof is not None
+            and patch.get(field, (None,))[0] == "other"
+            and value not in {"other", "restricted"}
+        )
         if value is not None and (field not in patch or field in unresolved or model_wins):
             patch[field] = (value, getattr(model, f"{field}_quote"))
             unresolved.discard(field)

@@ -131,6 +131,8 @@ def test_a_published_total_is_a_ceiling_for_the_same_package(budget, counter):
 @given(packages(), st.integers(min_value=0, max_value=110))
 def test_first_counter_stays_between_budget_floor_and_list(case, percentage):
     policy, terms, _ = case
+    # A creator who opted in to meeting a close budget in the first reply (off by default).
+    policy = policy | {"first_counter_gap": "0.15"}
     listed = Decimal(compute_quote(terms, policy, 0)["total"])
     floor = negotiation.floor_total(terms, policy)
     deepest = Decimal(compute_quote(terms, policy, negotiation.DEEPEST)["total"])

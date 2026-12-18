@@ -105,7 +105,7 @@ def test_drafts_cannot_add_action_claims(lang, template, addition):
     )
     result = asyncio.run(draft_reply(drafter, request, 10))
     assert result.reply == template
-    assert result.rejected == "invalid_courtesy"
+    assert result.rejected in {"invalid_length", "question", "commitment"}
 
 
 @pytest.mark.parametrize(

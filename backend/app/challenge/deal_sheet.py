@@ -13,6 +13,8 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .fields import FieldIssue
+from .scope_coverage import ScopeCoverage
+from .term_changes import TermChange
 from .terms import Deliverable, Terms
 
 RequirementKind = Literal["raw_assets", "newsletter", "performance", "in_person", "other"]
@@ -25,6 +27,8 @@ DealStatus = Literal["clarifying", "quoted", "awaiting_review", "declined", "wit
 # lives on the sheet is lost on exactly those turns: add new ones here.
 TURN_FLAGS = (
     "paused",
+    "scope_gap",
+    "pending_term_changes",
     "pending_conditions",
     "reply_language",
     "last_asked",
@@ -51,6 +55,8 @@ def with_turn_flags(sheet: dict[str, Any], flags: dict[str, Any]) -> dict[str, A
 # deal.updated frame the browser reads) keeps the shape it had before typing.
 OPTIONAL_KEYS = (
     "paused",
+    "scope_gap",
+    "pending_term_changes",
     "status",
     "brief_notes",
     "pending_format",
@@ -79,6 +85,7 @@ OPTIONAL_KEYS = (
     "agreed_amount",
     "cancel_requested",
     "reschedule_after",
+    "rejected_product",
     "rejected_offer",
     "creator_condition",
 )
@@ -187,6 +194,8 @@ class DealSheet(BaseModel):
     model_config = ConfigDict(extra="allow")
 
     status: DealStatus | None = None
+    pending_term_changes: dict[str, TermChange] | None = None
+    scope_gap: ScopeCoverage | None = None
     tier: int | None = None
     terms: Terms = Field(default_factory=Terms)
     first_offer: FirstOffer | None = None
@@ -265,6 +274,10 @@ class DealSheet(BaseModel):
     paused: bool | None = None
     cancel_requested: bool | None = None
     reschedule_after: date | None = None
+    # The creator passed on the product itself (a category review rejected). Only this product
+    # is over: the brand may still offer another one in the same conversation, which is screened
+    # and quoted as usual. {"category": code, "words": the brand's words for it}.
+    rejected_product: dict[str, Any] | None = None
     # The proposal the creator rejected (package and amount). That proposal is retired, not the
     # conversation: it cannot be accepted or sent to the creator again, but a different price or
     # scope is negotiated as usual.

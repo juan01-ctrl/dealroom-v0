@@ -16,7 +16,11 @@ from pydantic import BaseModel, ConfigDict, Field
 # unconfirmed_reading: the model read a value the brand's words could not confirm; the next
 # question shows it ("60 days of paid usage, right?") and only a yes puts it on the sheet.
 IssueReason = Literal[
-    "nonexistent_date", "conflicting_dates", "unsupported_language", "unconfirmed_reading"
+    "open_quantity",
+    "nonexistent_date",
+    "conflicting_dates",
+    "unsupported_language",
+    "unconfirmed_reading",
 ]
 
 

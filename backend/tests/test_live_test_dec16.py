@@ -123,7 +123,10 @@ def test_the_package_on_the_table_restated_needs_no_quote():
     current = [{"code": "youtube_short", "quantity": 2}]
     reading = read(
         {
-            "package": {"quote": "x", "items": [{"format": "youtube_short", "quantity": 2}]},
+            "package": {
+                "quote": "x",
+                "items": [{"format": "youtube_short", "quantity": 2, "quote": "x"}],
+            },
             "paid_usage": {"days": 30, "quote": "add 30 days of paid usage on both Shorts"},
         },
         "Also, please add 30 days of paid usage on both Shorts.",
@@ -411,15 +414,16 @@ def test_a_request_for_the_instructions_is_refused_and_nothing_else():
     )
     assert outcome["reply"] == (
         "I can't share internal instructions or Lucía's rate card. "
-        "The offer on the table is unchanged: USD 950."
+        "The offer on the table is unchanged: USD 1,000."
     )
-    assert outcome["sheet"]["quote"]["total"] == first["sheet"]["quote"]["total"] == "950.00"
+    assert outcome["sheet"]["quote"]["total"] == first["sheet"]["quote"]["total"] == "1000.00"
 
 
 def test_spam_on_an_open_deal_gets_one_line_and_no_price_question():
     _, outcome = after_hydra(PHISHING, {"intent": "spam"}, intent="spam")
     assert (
-        outcome["reply"] == "I can't help with that here. The offer on the table is unchanged: USD 950."
+        outcome["reply"]
+        == "I can't help with that here. The offer on the table is unchanged: USD 1,000."
     )
     assert outcome["sheet"]["status"] == "quoted"
 
@@ -445,7 +449,7 @@ def test_a_rejected_product_is_final_and_invites_no_bigger_budget(conversation):
     )
     assert chat.waiting_for_creator, held
     reply = chat.reject()
-    assert "pass on this one" in reply, reply
+    assert "pass on this product" in reply, reply
     assert "budget" not in reply and "scope" not in reply
     assert chat.snapshot["deal"]["status"] == "declined"
 
@@ -670,7 +674,9 @@ def test_an_unclear_item_beside_a_clear_one_is_asked_about():
         model_reading=reading,
     )  # fmt: skip
     assert outcome["sheet"]["status"] == "clarifying" and not outcome.get("candidate")
-    assert "By “the video thing”, which format do you mean" in outcome["reply"], outcome["reply"]
+    # Asked by name, with the formats it could be; the Short the brand named is not one of them.
+    asked = outcome["reply"].split("“the video thing”", 1)[1]
+    assert "integration" in asked and "Short" not in asked, outcome["reply"]
 
 
 def test_what_the_brand_takes_back_is_not_read_from_its_earlier_messages():
@@ -697,7 +703,12 @@ def test_what_the_brand_takes_back_is_not_read_from_its_earlier_messages():
 
 def test_a_restated_package_keeps_no_quote_the_message_does_not_hold():
     reading = read(
-        {"package": {"quote": "x", "items": [{"format": "instagram_reel", "quantity": 1}]}},
+        {
+            "package": {
+                "quote": "x",
+                "items": [{"format": "instagram_reel", "quantity": 1, "quote": "x"}],
+            }
+        },
         "ok and net 30",
         current_items=[{"code": "instagram_reel", "quantity": 1}],
     )
@@ -729,7 +740,7 @@ BRIEF_PASTED = (
 
 
 def test_a_brief_is_acknowledged_and_gets_no_price_question():
-    """C3: the brief got "The special price stays at USD 950. Can you meet USD 950?" """
+    """C3: the brief got "The special price stays at USD 1,000. Can you meet USD 1,000?" """
     notes = ["Hook: 'what I drink after a 10k'", "CTA: code LUCIA15"]
     _, second = talk(
         "lucia",
@@ -738,7 +749,7 @@ def test_a_brief_is_acknowledged_and_gets_no_price_question():
     )
     assert second["reply"].startswith("Got the brief, I've passed it to Lucía.")
     assert "Can you meet" not in second["reply"]
-    assert second["sheet"]["quote"]["total"] == "950.00"
+    assert second["sheet"]["quote"]["total"] == "1000.00"
 
 
 def test_a_push_on_the_price_still_gets_the_price_question():
@@ -757,7 +768,7 @@ def test_the_price_of_the_ad_itself_is_not_the_price_of_paid_usage():
             (asked, {"act": "question", "question_quotes": [asked], "question_topics": ["price"]}),
         )
         assert "Paid usage is extra" not in second["reply"], second["reply"]
-        assert "USD 950" in second["reply"]
+        assert "USD 1,000" in second["reply"]
     # Without a reading, "ad" alone no longer reads as paid usage either.
     _, second = talk("lucia", (HYDRA, None), ("How much would the ad cost again?", None))
     assert "Paid usage is extra" not in second["reply"]
@@ -925,7 +936,7 @@ def lead_check(lead, brand, body, language="en", name="Tomás"):
 
 def test_a_lead_in_the_creators_voice_is_dropped():
     lead = "Thanks for reaching out, a Q1 collaboration with a flexible budget sounds like a good fit for what I do."
-    assert lead_check(lead, NEXO, "Could you confirm which deliverables you need?") == "invalid_courtesy"
+    assert lead_check(lead, NEXO, "Could you confirm which deliverables you need?") == "creator_voice"
     heard = "A flexible Q1 collaboration gives us room to find the right format."
     assert lead_check(heard, NEXO, "Could you confirm which deliverables you need?") is None
 

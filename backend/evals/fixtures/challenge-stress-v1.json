@@ -340,7 +340,7 @@
         {
           "op": "message",
           "text": "How about 1000–1200?",
-          "expect": {"agreement": null, "deal.status": "clarifying", "deal.terms.brand_amount": "950.00"},
+          "expect": {"agreement": null, "deal.status": "quoted", "deal.quote.total": "1200.00", "deal.terms.brand_amount": "950.00"},
           "includes": {"deal.unresolved": "brand_amount"}
         }
       ]
