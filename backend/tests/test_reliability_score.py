@@ -306,3 +306,42 @@ def test_a_policy_hold_can_prove_that_no_provider_request_was_needed():
     assert score_trial(expected, actual)["passed"]
     log.pop("provider_request_count")
     assert not score_trial(expected, actual)["passed"]
+
+
+@pytest.mark.parametrize("trial", [True, 1.0])
+def test_attempt_ids_are_integers(trial):
+    expected, row = sample()
+    assert not summarize([expected], [row | {"trial": trial}], 1)["complete"]
+
+
+def test_exposed_script_with_new_id_stays_in_regression():
+    import json
+    from pathlib import Path
+
+    from evals.challenge import validate_qualification
+
+    cases = [
+        {
+            "id": str(i),
+            "family": str(i % 12),
+            "steps": [{"op": "start", "text": str(i), "target": {"status": "quoted"}}],
+        }
+        for i in range(15)
+    ]
+    public = json.loads(
+        (Path(__file__).parents[1] / "evals/fixtures/commercial-b01-b10.json").read_text()
+    )
+    cases[0]["steps"][0]["text"] = "  " + public[0]["steps"][0]["text"].upper()
+    with pytest.raises(ValueError, match="regression"):
+        validate_qualification(cases, "claude", 1)
+
+
+def test_fingerprints_change_with_writer_and_policy(monkeypatch):
+    from app.challenge import models
+    from evals.challenge import evidence_fingerprints
+
+    initial = evidence_fingerprints()
+    assert all(len(initial[field]) == 64 for field in ("schema_hash", "prompt_hash", "policy_version"))
+    assert initial["prompt_hash"][:16] == models.prompt_fingerprint()
+    monkeypatch.setattr(models, "AUTHOR_SYSTEM", "different")
+    assert initial["prompt_hash"] != evidence_fingerprints()["prompt_hash"]

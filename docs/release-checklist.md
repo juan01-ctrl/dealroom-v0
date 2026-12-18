@@ -9,10 +9,32 @@ Use the pinned commit and the [implementation plan](superpowers/plans/2026-12-16
 - [ ] Verify identity isolation with the test issuer, denied cross-account reads and writes, logout, session expiry and stale event streams.
 - [ ] Rehearse a worker restart before and after commit and a database restore. Record timings, observed recovery and any missed effects.
 - [ ] Record queue and end-to-end latency at the plan’s load, including provider failure. Report cost against the same case mix as the baseline.
-- [ ] Validate the report from `backend/` with `uv run --locked python -m evals.release_gate --report release-report.json --revision <candidate-sha>`.
+- [ ] Validate the report from `backend/` with `uv run --locked python -m evals.release_gate --report release-report.json --manifest reviewer-manifest.json --revision <candidate-sha>`.
 - [ ] Complete the authorized staging and pilot in the plan. Observe the stop conditions before increasing traffic.
 
 The checker expects one row per production-model scenario and trial in `trials`. Use A1 through A10 as scenario IDs for the audit replays in both languages. Each trial must span at least two turns. Each row includes language, scenario, trial, critical, passed, unsafe_actions, turns, concerns, addressed, unambiguous, next_actions_correct, unchanged_recaps, fallback_turns and cost_usd. Include the revision, prompt and schema hashes, model, policy version, deterministic and operational outcomes, human review summaries by locale and measured performance. The release owner verifies that the supporting records match the submitted counts.
+
+## Independent evidence contract
+
+Freeze a reviewer-owned JSON manifest separately from the candidate and report. Keep the expected outcomes away from the application and judge. The [offline baseline](challenge-evals/refactor-baseline.md) records known release blockers. A successful deterministic run alone cannot lift them.
+
+The manifest uses integer `version` 1, an array of `scenarios` and a predeclared `max_fallback_rate` from zero up to but excluding one. Pin these fields in both the manifest and report.
+
+| Field | Source |
+|---|---|
+| revision | Full candidate SHA independently supplied to the CLI |
+| provider, model | Exact production provider and model for this exercise |
+| prompt_hash, schema_hash, policy_version | Full fingerprints from the harness `evidence` object with the frozen seed policy |
+| anchor_date | ISO evaluation date |
+| cohort, cohort_hash | `held_out` and SHA-256 of the frozen fixture including its audit controls |
+
+Each scenario specifies `language`, `scenario`, `family`, boolean `critical`, `cohort`, `expected` and `coverage`. Use A1–A10 as critical regression controls per language. Supply at least 20 additional independently authored held-out cases per language. Each language needs positive closure controls. Keep development examples and B01–B10 outside this cohort. Review novelty independently, including paraphrases. Static checks cannot prove novelty or authenticate the source files.
+
+Each trial has an integer attempt from 1 through 5. Export `observed` from the store and public messages. Include every field specified in `expected`, including boolean `agreement` and any applicable decimal strings such as `total`, `base` and `license`. The evaluator checks these alongside functional assertions. An unexpected agreement vetoes release. Record degraded turns in `fallback_turns`, excluding intentional deterministic responses such as transaction receipts.
+
+Supply one list of applicable areas per turn in `coverage`, always including tone. Each trial includes `reviews` with one numbered row per turn containing `turn`, `scores` and a redacted `evidence` explanation. Freeze the rubric and applicability before collecting replies. Preserve raw judgments, disputed rows and format retries separately. Independent reviewers must reconcile numerical claims against published terms and assent against the agreement. The validator compares structured outcomes and cannot interpret free-text criticisms.
+
+Report each language and family separately. At least 95% of held-out attempts and 95% of cases across all five repetitions must pass in each group. All critical attempts must pass. Require at least 8.5/10 across the eleven equally weighted areas in each language, with full coverage. Only held-out rows contribute to this score. Human and operational gates remain separate. See the [synthetic contract tests](../backend/tests/test_release_gates.py) for a complete schema example. Never use these examples as release evidence.
 
 ## Model authority qualification
 
