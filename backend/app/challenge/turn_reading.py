@@ -438,6 +438,8 @@ def reconcile_counts(source, previous, model, patch, unresolved, issues):
 
 def preserve_queried_rights(source, model, patch, unresolved, issues):
     """Ignore duration gaps inferred solely from a question about the standing offer."""
+    if model.act != "question" and not model.offer_quotes:
+        return
     outside = source
     for question, _ in question_sentences(source):
         if first_match(INFORMATION_EDIT, question):
@@ -655,7 +657,7 @@ def read_turn(
         )
     if not scope_request:
         reconcile_counts(source, previous, model_reading, patch, unresolved, issues)
-        if previous.quote and model_reading and model_reading.act == "question":
+        if previous.quote and model_reading:
             preserve_queried_rights(source, model_reading, patch, unresolved, issues)
     settled = reconcile_usage_confirmation(source, previous, base, patch, unresolved, issues)
     zero_budget = read_budget(source, previous, patch, unresolved, ours, said_before, model_reading)

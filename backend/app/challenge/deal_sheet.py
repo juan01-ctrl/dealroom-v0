@@ -75,6 +75,7 @@ OPTIONAL_KEYS = (
     "pushed_back",
     "best_offers",
     "payment_countered",
+    "mandatory_payment",
     "noted_questions",
     "pending_question",
     "reply_acts",
@@ -254,6 +255,7 @@ class DealSheet(BaseModel):
     best_offers: dict[str, str] | None = None
     # The quote stated the creator's payment term instead of the longer one the brand asked for.
     payment_countered: bool | None = None
+    mandatory_payment: Evidence | None = None
     # The question the last reply asked the brand to answer with a yes, and what the yes settles
     # (audit plan 3.2, audit M1). Replaces the old ``awaiting_confirmation`` offer key.
     pending_question: PendingQuestion | None = None

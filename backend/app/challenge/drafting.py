@@ -458,6 +458,11 @@ def check_full(text: str, request: "DraftRequest") -> str | None:
     facts = request.template
     if len(reply) < 10 or len(reply) > max(1200, int(2.5 * len(facts))):
         return "length"
+    from .grammar.common import first_match
+    from .guard import NOTE_CLAIM
+
+    if first_match(NOTE_CLAIM, reply) and not first_match(NOTE_CLAIM, facts):
+        return "unsupported_action"
     if malformed_copy(reply):
         return "markup"
     if GREETING.match(reply):
@@ -526,6 +531,7 @@ CHECK_HINTS = {
     "missing_date": "it leaves out a date that the facts state",
     "missing_question": "the facts ask a question and the reply does not ask it",
     "new_question": "it asks a question the facts do not ask",
+    "unsupported_action": "do not claim that a request was recorded or forwarded",
     "new_business": "it adds a business term (exclusivity, usage, payment, rights) not in the facts",
     "missing_condition": "it drops a condition the facts state",
     "lost_negation": "it drops a 'not' or 'no' the facts state, which flips the meaning",

@@ -1570,6 +1570,11 @@ def prepare_sheet(turn: Turn, source_id: int) -> None:
     )
     language, now, requirements = turn.language, turn.now, turn.requirements
     sheet = update_sheet(prior, reading, source_id, language, now)
+    model = turn.model_reading
+    if model and model.mandatory_payment_quote and model.payment_days == sheet.terms.payment_days:
+        sheet.mandatory_payment = Evidence(message_id=source_id, text=model.mandatory_payment_quote)
+    elif "payment_days" not in reading.patch and sheet.terms.payment_days == prior.terms.payment_days:
+        sheet.mandatory_payment = prior.mandatory_payment
     proof = turn.model_reading.category_proof if turn.model_reading else None
     if (
         proof

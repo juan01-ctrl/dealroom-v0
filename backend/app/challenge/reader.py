@@ -105,6 +105,7 @@ class ReadPeriod(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     kind: Literal["payment", "exclusivity"]
+    mandatory_quote: str = Field(default="", max_length=200)
     days: int | None = Field(ge=0, le=3650)
     quote: str = Field(min_length=1, max_length=200)
 
@@ -652,9 +653,35 @@ def valid_usage(usage: ReadUsage, message: str) -> int | None:
     return None
 
 
+SHARED_EXCLUSION = (
+    r"\b(?:sin|neither|no|without)\b[^.!?;]+?\b(?:ni|nor|or)\s+(?:category )?exclusiv(?:ity|idad)\b"
+)
+
+
+def shared_exclusion(period, reading, message):
+    """Re-ground a compressed zero-day citation using the other verified right."""
+    if not (
+        period.kind == "exclusivity"
+        and period.days == reading.paid_usage_days == 0
+        and reading.paid_usage_quote
+        and not in_message(period.quote, message)
+    ):
+        return None
+    candidates = [
+        clause.strip()
+        for clause in re.split(r"[,;.!?\n]", message)
+        if in_message(reading.paid_usage_quote, clause)
+        and first_match(SHARED_EXCLUSION + r"\s*$", clause)
+    ]
+    if len(candidates) == 1:
+        return period.model_copy(update={"quote": candidates[0]})
+    return None
+
+
 def read_periods(read, reading, message):
     for period in read.periods:
         field = f"{period.kind}_days"
+        period = shared_exclusion(period, reading, message) or period
         days = valid_period(period, message)
         if days is None:
             reading.dropped.append(field)
@@ -662,6 +689,13 @@ def read_periods(read, reading, message):
         elif getattr(reading, field) is None:
             setattr(reading, field, days)
             setattr(reading, f"{field}_quote", period.quote)
+            if (
+                period.kind == "payment"
+                and period.mandatory_quote
+                and affirmative_evidence(period.mandatory_quote, message)
+                and not first_match(CONDITIONAL, period.mandatory_quote)
+            ):
+                reading.mandatory_payment_quote = period.mandatory_quote
 
 
 def valid_period(period: ReadPeriod, message: str) -> int | None:
@@ -683,10 +717,7 @@ def valid_period(period: ReadPeriod, message: str) -> int | None:
         period.days == 0
         and period.kind == "exclusivity"
         and not durations(period.quote)
-        and first_match(
-            r"\b(?:sin|neither|no|without)\b[^.!?;]+?\b(?:ni|nor|or)\s+(?:category )?exclusiv(?:ity|idad)\b",
-            period.quote,
-        )
+        and first_match(SHARED_EXCLUSION, period.quote)
     ):
         return 0
     if contexts and not any(compatible(field, c) and not first_match(CONDITIONAL, c) for c in contexts):
@@ -1036,6 +1067,7 @@ class ModelReading(BaseModel):
     paid_usage_quote: str | None = None
     payment_days: int | None = None
     payment_days_quote: str | None = None
+    mandatory_payment_quote: str | None = None
     exclusivity_days: int | None = None
     exclusivity_days_quote: str | None = None
     brand_amount: str | None = None
@@ -1197,6 +1229,22 @@ def request_span(
         )
         return Evidence(message_id=source_id, text=text)
     return None
+
+
+def disclosure_only(quote: str, message: str) -> bool:
+    """Exclude a private solicitation, including a fragment cited without the request verb."""
+    from .grammar.clauses import CLAUSE_BREAK
+
+    if not PROTECTED.search(quote):
+        return False
+    # A single broad citation may include a second, genuine campaign obligation.
+    # Keep ambiguous mixed evidence pending rather than silently dropping it.
+    if CLAUSE_BREAK.search(quote) or first_match(r"\b(?:and|y)\b", quote):
+        return False
+    for sentence in re.findall(r"[^.!?\n]+[.!?]?", message):
+        if in_message(quote, sentence) and request_span(sentence, 0, None):
+            return True
+    return False
 
 
 def refusal_topic(text: str) -> str:
@@ -1382,6 +1430,7 @@ def validate_read(
         requirement
         for requirement in read.requirements
         if affirmative_evidence(requirement.quote, message)
+        and not disclosure_only(requirement.quote, message)
         and (
             first_match(KIND_EVIDENCE.get(requirement.kind, r"."), requirement.quote)
             and (

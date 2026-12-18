@@ -270,6 +270,7 @@ def brand_sheet(sheet: dict | None) -> dict | None:
     view.pop("pushed_back", None)
     view.pop("best_offers", None)
     view.pop("payment_countered", None)
+    view.pop("mandatory_payment", None)
     view.pop("pending_question", None)
     view.pop("pending_term_changes", None)
     view.pop("pending_conditions", None)
@@ -934,7 +935,8 @@ def screen(
     # Decision D1: longer payment terms than the creator's get the creator's own term, stated
     # in the quote. Only a brand that asks again after hearing it goes to the creator, and a
     # package that goes to the creator anyway keeps the brand's term for her to decide.
-    insisted = bool(prior and prior.payment_countered and restated)
+    # A verified non-negotiable condition already rules out that counter.
+    insisted = bool(sheet.mandatory_payment or (prior and prior.payment_countered and restated))
     # A term the creator already approved is hers, never countered back (memory M10).
     approved_quote = (prior.quote or {}) if prior else {}
     approved_term = "payment_terms" in (approved_quote.get("approved_reasons") or ()) and (

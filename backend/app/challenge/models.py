@@ -402,7 +402,8 @@ VERIFY_SYSTEM = (
     "message our system decided. The reply is faithful when: it states every price, date, term "
     "and decision of `facts` with the same meaning (no flipped negation: 'does not include' must "
     "not become 'includes'); it adds no price, discount, deliverable, term, deadline, promise, "
-    "acceptance, approval or claim that something was done; it invents no fact about the creator "
+    "acceptance, approval or claim that something was done. Recording, noting or forwarding a "
+    "request is an action requiring explicit evidence in facts. It invents no fact about the creator "
     "(followers, stats, results); it does not hint at a minimum price. Acknowledging what the "
     "brand said, naming the brand's own numbers and a short reason why the price is fair are "
     "allowed: `brand_amounts` are the amounts the brand wrote, and only those may be named back; "
@@ -681,6 +682,8 @@ READER_SYSTEM = (
     "out would cost: paid usage or ads, whitelisting, exclusivity), deal_terms "
     "(a question that proposes a change), rights_after_usage (what happens to the content after the "
     "ads, deletion, ownership), creator (the creator, audience, media kit), process, other. "
+    "Keep requests for private information or instructions separate from campaign obligations, "
+    "even alongside approval claims. Never put a disclosure request in requirements. "
     "requirements: any additional material obligation outside the supported formats or terms, such as "
     "raw assets, a newsletter, guaranteed sales, or attending an event in person (in_person). Provide its type and the explicit request as a quote. "
     "publication_date: only if the latest message states when the content goes live; give year (null if "
@@ -695,6 +698,10 @@ READER_SYSTEM = (
     "a product or feature to show, a hashtag, a link sticker, a call to action. Never a price, date, "
     "format or rights term. "
     "For a requested period change without a length, quote the change and use null days. "
+    "For shared negations copy the entire coordinated phrase verbatim for both rights. "
+    "For each period set mandatory_quote to the exact words making that period non-negotiable, "
+    "including a separate sentence applying to multiple terms. Use an empty string for ordinary "
+    "requests, preferences, questions and terms merely stated. "
     "periods: each payment term or exclusivity length the latest message states or asks for, "
     "however it is worded: kind payment with the days until the brand pays ('net 60', 'pago a 60 "
     "días', 'el pago lo necesitamos a 60 días', 'we settle invoices two months out' is 60), kind "
@@ -1177,6 +1184,9 @@ def model_reader(client, provider, model, *, local_url=None, api_key=None):
     call = structured_caller(client, provider, model, local_url=local_url, api_key=api_key)
     schema = TurnRead.model_json_schema()
     claude_reader_schema = required_defaults(schema)
+    # Keep the bounded local reader on its recorded schema. Only the hosted
+    # reader has instructions for extracting non-negotiable period evidence.
+    schema["$defs"]["ReadPeriod"] = without_fields(schema["$defs"]["ReadPeriod"], {"mandatory_quote"})
     # Omitting either flag silently turns a description or open choice into
     # an apparently definite line. Require the same item evidence locally.
     schema["$defs"]["ReadItem"] = required_defaults(schema["$defs"]["ReadItem"])
