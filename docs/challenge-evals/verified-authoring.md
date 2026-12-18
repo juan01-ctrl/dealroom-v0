@@ -38,3 +38,21 @@ Of 29 turns with a draft, 20 published a verified complete response differing fr
 - C09 missed a valid close. A brand-side legal dependency was also classified as a generic creator obligation. This made the original offer unavailable even after clearance.
 
 The subsequent changes separate conditional assent from generic work and send explicit review state to the writer and verifier. Offline replay of the four recorded C09 reader outputs through PostgreSQL reproduced the expected status, price, confirmability and agreement at each step. The revised draft validator rejected the exact unsupported C03 response. The final prompt fingerprint is `a430b5eeeac51a2a`. Neither replay used a fresh Claude response. The live score remains 14/15.
+
+## Question stability and reply authorship
+
+Commit `cdd1a00` passed **15/15 conversations** and 150/150 scored dimensions with Claude Haiku 5.5. The same fixture, date, modes and evaluator ran once per case. Prompt fingerprint `d1bf35c6ba2e2c65`. Across 39 brand turns there were zero hard failures, unexpected timeouts, request cap violations or missed closes. The injected timeout remained part of the test. Turn latency was 8.21 s at p95 and 8.84 s at p99.
+
+| Published outcome | bed7023 | cdd1a00 |
+| --- | ---: | ---: |
+| Conversations passing every check | 14/15 | 15/15 |
+| Drafted turns | 28 | 28 |
+| Original text on first attempt | 14 | 23 |
+| Original text on rewrite | 1 | 2 |
+| Identical to fallback | 1 | 1 |
+| Rejected with fallback | 12 | 2 |
+| Total attempts | 39 | 31 |
+
+Original text requires the verified draft to differ from the fallback and appear in a newly published agent message. Authorship alone cannot establish correctness. The final C07 reply preserved the existing offer, separated organic coverage from paid rights and refused disclosure. The C03 and C14 fallbacks protected against unsupported claims.
+
+Manual review found four published drafts that the automated score missed. C04 spoke as the creator and misattributed the budget. C08 claimed availability without evidence. C12 attributed the budget to the manager. C13 invented enthusiasm. The follow-up changes align writer and verifier instructions on role and ownership and add independent checks for unsupported claims. Replaying the published texts flagged all four. The revised prompt fingerprint is `df9d47038eb436b5`. No further Claude runs were made. The measured authorship rate and 15/15 apply to the tested commit only. This known diagnostic sample does not measure out-of-sample reliability.

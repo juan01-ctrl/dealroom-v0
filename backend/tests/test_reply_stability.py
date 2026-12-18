@@ -113,3 +113,31 @@ def test_mixed_inclusion_question_is_answered_from_the_published_quote(topic):
     _, out = converse("lucia", REEL, (text, raw))
     assert "organic" in out["reply"].lower()
     assert out["reply"].count("360") == 1
+
+
+@pytest.mark.parametrize(
+    ("language", "claim", "reason"),
+    [
+        ("es", "Esto encaja en nuestro presupuesto.", "wrong_direction"),
+        ("en", "This fits my budget.", "wrong_direction"),
+        ("es", "Mi tarifa está en la propuesta.", "creator_voice"),
+        ("en", "My audience likes this.", "creator_voice"),
+        ("es", "¡Hola! Nos encantó la propuesta.", "endorsement"),
+        ("en", "We love the idea.", "endorsement"),
+        ("es", "Lucía tiene disponibilidad para la fecha.", "commitment"),
+        ("en", "The creator is available on that date.", "commitment"),
+    ],
+)
+def test_writer_must_preserve_speaker_budget_owner_and_creator_stance(language, claim, reason):
+    facts = "La tarifa es USD 1.200." if language == "es" else "The rate is USD 1,200."
+    req = replace(request(), language=language, template=facts)
+    problem = written_problem(Written(f"{facts} {claim}", True), req)
+    assert problem and problem.startswith(reason)
+
+
+def test_authorized_availability_is_not_an_invented_commitment():
+    req = replace(request(), template="Lucía is available on that date. Her rate is USD 1,200.")
+    assert (
+        written_problem(Written("Her rate is USD 1,200. Lucía is available on that date.", True), req)
+        is None
+    )

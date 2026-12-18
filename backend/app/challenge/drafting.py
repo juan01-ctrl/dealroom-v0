@@ -198,15 +198,15 @@ MOVED_DOWN = re.compile(
 # The lead is the manager's: "a good fit for what I do" speaks as the creator (live, 2026-12-16).
 CREATOR_VOICE = re.compile(
     r"\b(?:what i do|i (?:create|make|film|shoot|post|record|produce|publish)|que (?:hago|creo|filmo|publico|produzco)"
-    r"|my (?:content|channel|audience|followers|style|work|videos?|community)"
-    r"|mi (?:contenido|canal|audiencia|comunidad|estilo|trabajo)|mis (?:seguidores|videos))\b",
+    r"|my (?:rate|fee|content|channel|audience|followers|style|work|videos?|community)"
+    r"|mi (?:tarifa|contenido|canal|audiencia|comunidad|estilo|trabajo)|mis (?:seguidores|videos))\b",
     re.IGNORECASE,
 )
 # Brand chat is plain text. Reject malformed output instead of editing a
 # model sentence after it has been checked against its evidence.
 MARKUP = re.compile(r"[<>\[\]{}_*\x60]|[\x00-\x08\x0b-\x1f]")
 ENDORSEMENT = re.compile(
-    r"\b(?:(?:i|we) (?:love|adore|recommend)|(?:me|nos) (?:encanta\w*|fascina\w*|gusta\w*)"
+    r"\b(?:(?:i|we) (?:love|adore|recommend)|(?:me|nos) (?:encant\w*|fascin\w*|gusta\w*|gustó)"
     r"|(?:suena|parece) (?:muy |tan )?(?:original|incre[ií]ble|maravillos[oa]))\b",
     re.IGNORECASE,
 )
@@ -452,6 +452,18 @@ def false_denial(reply: str, facts: str) -> str | None:
     return None
 
 
+# Backstop for observable speaker changes even after semantic verification.
+SPEAKER_CHECKS = (
+    (CREATOR_VOICE, "creator_voice"),
+    (ENDORSEMENT, "endorsement"),
+    (re.compile(r"\b(?:(?:my|our) budget|(?:mi|nuestro) presupuesto)\b", re.I), "wrong_direction"),
+    (
+        re.compile(r"\b(?:is available|has availability|tiene disponibilidad|está disponible)\b", re.I),
+        "commitment",
+    ),
+)
+
+
 def check_full(text: str, request: "DraftRequest") -> str | None:
     """None when a whole written reply keeps every fact and adds no business of its own."""
     reply = text.strip()
@@ -471,6 +483,9 @@ def check_full(text: str, request: "DraftRequest") -> str | None:
         return "unsupported_action"
     if first_match(note, reply) and not first_match(note, facts):
         return "unsupported_action"
+    for pattern, reason in SPEAKER_CHECKS:
+        if pattern.search(reply) and not pattern.search(facts):
+            return reason
     if malformed_copy(reply):
         return "markup"
     if GREETING.match(reply):
