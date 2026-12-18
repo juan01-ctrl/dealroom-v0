@@ -139,6 +139,7 @@ DRAFT_REASONS = frozenset(
         "missing_question",
         "new_question",
         "new_business",
+        "unsupported_action",
         "missing_condition",
         "lost_negation",
         "false_denial",

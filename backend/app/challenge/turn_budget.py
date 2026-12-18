@@ -64,6 +64,17 @@ class TurnBudget:
         if seconds > 0:
             self.timings[stage].append(seconds)
 
+    def claim_rewrite(self, elapsed: float, limit: float) -> bool:
+        """Reserve a second writer and verifier together, even on a cold worker."""
+        if self.calls > 6 or elapsed <= 0:
+            return False
+        historical = self.predicted("rewrite")
+        estimate = max(elapsed, historical) if isfinite(historical) else 2 * elapsed
+        if estimate > limit or not can_retry(self.remaining(), self.reserve, estimate, self.recoveries):
+            return False
+        self.recoveries += 1
+        return True
+
     def claim_recovery(self, stage, wait, limit):
         if self.calls >= 8:
             return False

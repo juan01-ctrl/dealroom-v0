@@ -358,6 +358,7 @@ def turn_situation(negotiation: dict | None, previous: dict | None, brand: str) 
     before = (previous.get("quote") or {}).get("total")
     named = (sheet.get("terms") or {}).get("brand_amount")
     return {
+        **({"creator_review_pending": True} if sheet.get("status") == "awaiting_review" else {}),
         **(
             {"protected_request": negotiation["protected_request"]}
             if negotiation.get("protected_request")

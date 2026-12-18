@@ -27,7 +27,7 @@ from .terms import (
     term_patch,
 )
 from .turn_common import INFORMATION_EDIT as INFORMATION_EDIT
-from .turn_common import PRICE_PUSH, SENTENCE, authority_claim, bare_why, pushes_on_price
+from .turn_common import PRICE_PUSH, SENTENCE, authority_claim, bare_why, pushes_on_price, quoted_in
 from .turn_common import question_sentences as question_sentences
 from .turn_pricing import compute_quote, units_for_budget
 from .voice import LABELS, Voice
@@ -43,16 +43,6 @@ PRICE_REQUEST = re.compile(
     r"|\bcu[aá]les son (?:las |sus |tus )?(?:tarifas|precios)\b|\btarifario\b",
     re.IGNORECASE,
 )
-
-
-def quoted_in(text: str, quotes=()) -> bool:
-    """One of the model's quotes is this text, or inside it, punctuation and case aside."""
-    words = re.sub(r"[\s¿?¡!.,]+", " ", text).strip().casefold()
-    return bool(words) and any(
-        (quote := re.sub(r"[\s¿?¡!.,]+", " ", raw).strip().casefold())
-        and (quote in words or words in quote)
-        for raw in quotes
-    )
 
 
 def asks_price(text: str, price_quotes=()) -> bool:
@@ -747,6 +737,10 @@ def usage_price_answer(question, voice, quote, option_quotes=None) -> str | None
         else quoted_in(question, option_quotes)
     )
     if not terms or terms.get("paid_usage_days") or not asked:
+        return None
+    # The standing rights answer includes the optional price. Let it answer
+    # the whole question instead of consuming it with just the surcharge.
+    if information_topic(question) == "rights":
         return None
     extra = renewal_price(quote, voice.policy)
     if extra is None:

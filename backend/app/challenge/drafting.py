@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .grammar.common import current_message_text
 from .grammar.deliverables import LINE_PATTERNS
-from .turn_budget import active_budget, recover
+from .turn_budget import active_budget
 from .voice import Voice
 
 MIN_DRAFT_SECONDS = 5
@@ -198,15 +198,15 @@ MOVED_DOWN = re.compile(
 # The lead is the manager's: "a good fit for what I do" speaks as the creator (live, 2026-12-16).
 CREATOR_VOICE = re.compile(
     r"\b(?:what i do|i (?:create|make|film|shoot|post|record|produce|publish)|que (?:hago|creo|filmo|publico|produzco)"
-    r"|my (?:content|channel|audience|followers|style|work|videos?|community)"
-    r"|mi (?:contenido|canal|audiencia|comunidad|estilo|trabajo)|mis (?:seguidores|videos))\b",
+    r"|my (?:rate|fee|content|channel|audience|followers|style|work|videos?|community)"
+    r"|mi (?:tarifa|contenido|canal|audiencia|comunidad|estilo|trabajo)|mis (?:seguidores|videos))\b",
     re.IGNORECASE,
 )
 # Brand chat is plain text. Reject malformed output instead of editing a
 # model sentence after it has been checked against its evidence.
 MARKUP = re.compile(r"[<>\[\]{}_*\x60]|[\x00-\x08\x0b-\x1f]")
 ENDORSEMENT = re.compile(
-    r"\b(?:(?:i|we) (?:love|adore|recommend)|(?:me|nos) (?:encanta\w*|fascina\w*|gusta\w*)"
+    r"\b(?:(?:i|we) (?:love|adore|recommend)|(?:me|nos) (?:encant\w*|fascin\w*|gusta\w*|gustó)"
     r"|(?:suena|parece) (?:muy |tan )?(?:original|incre[ií]ble|maravillos[oa]))\b",
     re.IGNORECASE,
 )
@@ -362,7 +362,7 @@ def check_lead(text: str, request: DraftRequest) -> str | None:
 
 
 NEGATION = re.compile(
-    r"\b(?:no|not|never|only|without|doesn't|don't|isn't|won't|can't|cannot|sin|solo|sólo|nunca|ningún|ninguna)\b|n't\b",
+    r"\b(?:no|not|never|only|without|doesn't|don't|isn't|won't|can't|cannot|sin|solo|sólo|[uú]nicamente|exclusivamente|solely|exclusively|nunca|ningún|ninguna)\b|n't\b",
     re.IGNORECASE,
 )
 # Words that change the deal or report an action: a whole reply may use them only where the
@@ -371,7 +371,7 @@ BUSINESS = re.compile(
     r"\b(?:waive\w*|free|gratis|discount\w*|descuento\w*|guarantee\w*|garantiz\w*|promis\w*|"
     r"prome\w*|confirmed|confirmad[oa]|agreed|acordad[oa]|recorded|registrad[oa]|deal|trato|"
     r"cerrad[oa]|escalat\w*|approved|aprobad[oa]|sent|enviad[oa]|invoice|factura|bonus|extra|"
-    r"exclusiv\w*|paid|pago|pauta|ads|whitelist\w*|deadline|plazo|today|hoy|tomorrow|mañana|"
+    r"exclusiv(?!amente\b|ely\b)\w*|paid|pago|pauta|ads|whitelist\w*|deadline|plazo|today|hoy|tomorrow|mañana|"
     # A promised email or contract, or a booking: actions the agent never takes on its own.
     r"e-?mail\w*|correo\w*|contract\w*|contrato\w*|book(?:ed|ing)|reservad[oa]|reserv[ae]\w*|"
     r"schedul\w*|agendad[oa])\b",
@@ -452,12 +452,40 @@ def false_denial(reply: str, facts: str) -> str | None:
     return None
 
 
+# Backstop for observable speaker changes even after semantic verification.
+SPEAKER_CHECKS = (
+    (CREATOR_VOICE, "creator_voice"),
+    (ENDORSEMENT, "endorsement"),
+    (re.compile(r"\b(?:(?:my|our) budget|(?:mi|nuestro) presupuesto)\b", re.I), "wrong_direction"),
+    (
+        re.compile(r"\b(?:is available|has availability|tiene disponibilidad|está disponible)\b", re.I),
+        "commitment",
+    ),
+)
+
+
 def check_full(text: str, request: "DraftRequest") -> str | None:
     """None when a whole written reply keeps every fact and adds no business of its own."""
     reply = text.strip()
     facts = request.template
     if len(reply) < 10 or len(reply) > max(1200, int(2.5 * len(facts))):
         return "length"
+    from .grammar.common import first_match
+    from .guard import HOLD_CLAIM, NOTE_CLAIM
+
+    review = HOLD_CLAIM + r"|\b(?:under review|en revisi[oó]n)\b"
+    note = NOTE_CLAIM + r"|\b(?:noted as|recorded as)\b"
+    if (
+        first_match(review, reply)
+        and not dict(request.situation).get("creator_review_pending")
+        and not first_match(review, facts)
+    ):
+        return "unsupported_action"
+    if first_match(note, reply) and not first_match(note, facts):
+        return "unsupported_action"
+    for pattern, reason in SPEAKER_CHECKS:
+        if pattern.search(reply) and not pattern.search(facts):
+            return reason
     if malformed_copy(reply):
         return "markup"
     if GREETING.match(reply):
@@ -526,6 +554,7 @@ CHECK_HINTS = {
     "missing_date": "it leaves out a date that the facts state",
     "missing_question": "the facts ask a question and the reply does not ask it",
     "new_question": "it asks a question the facts do not ask",
+    "unsupported_action": "do not invent a recording, referral or pending review",
     "new_business": "it adds a business term (exclusivity, usage, payment, rights) not in the facts",
     "missing_condition": "it drops a condition the facts state",
     "lost_negation": "it drops a 'not' or 'no' the facts state, which flips the meaning",
@@ -603,7 +632,8 @@ async def draft_reply(
             if isinstance(choice, Written) and (reason := written_problem(choice, request)):
                 # One rewrite, told what was wrong. A reply that still fails sends the template:
                 # the checks never loosen, the writer only gets a second chance to meet them.
-                if not recover("rewrite", limit=seconds - (perf_counter() - started)):
+                elapsed = perf_counter() - started
+                if budget and not budget.claim_rewrite(elapsed, seconds - elapsed):
                     return DraftResult(request.template, "template", reason.split(":", 1)[0])
                 retry = replace(request, feedback=(choice.reply, reason))
                 choice = await drafter(retry)

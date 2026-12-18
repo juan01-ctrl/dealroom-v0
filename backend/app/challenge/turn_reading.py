@@ -70,6 +70,7 @@ from .turn_common import (
     money,
     names_other_amount,
     question_sentences,
+    quoted_in,
     result,
     score,
 )
@@ -438,12 +439,18 @@ def reconcile_counts(source, previous, model, patch, unresolved, issues):
 
 def preserve_queried_rights(source, model, patch, unresolved, issues):
     """Ignore duration gaps inferred solely from a question about the standing offer."""
+    # A turn can mix a claim, a question and an edit. Only the cited
+    # informational spans are read-only, independently of the overall act.
+    informative = model.offer_quotes + model.option_quotes + model.price_quotes
+    if not informative and model.act != "question":
+        return
     outside = source
     for question, _ in question_sentences(source):
         if first_match(INFORMATION_EDIT, question):
             continue
-        if model.question_quotes and not any(
-            question.casefold().strip(" ¿?") in span.casefold() for span in model.question_quotes
+        if not quoted_in(question, informative) and (
+            model.act != "question"
+            or (model.question_quotes and not quoted_in(question, model.question_quotes))
         ):
             continue
         outside = outside.replace(question, "", 1)
@@ -655,7 +662,7 @@ def read_turn(
         )
     if not scope_request:
         reconcile_counts(source, previous, model_reading, patch, unresolved, issues)
-        if previous.quote and model_reading and model_reading.act == "question":
+        if previous.quote and model_reading:
             preserve_queried_rights(source, model_reading, patch, unresolved, issues)
     settled = reconcile_usage_confirmation(source, previous, base, patch, unresolved, issues)
     zero_budget = read_budget(source, previous, patch, unresolved, ours, said_before, model_reading)
