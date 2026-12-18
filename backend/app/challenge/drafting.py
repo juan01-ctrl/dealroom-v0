@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from .grammar.common import current_message_text
 from .grammar.deliverables import LINE_PATTERNS
-from .turn_budget import active_budget, recover
+from .turn_budget import active_budget
 from .voice import Voice
 
 MIN_DRAFT_SECONDS = 5
@@ -603,7 +603,8 @@ async def draft_reply(
             if isinstance(choice, Written) and (reason := written_problem(choice, request)):
                 # One rewrite, told what was wrong. A reply that still fails sends the template:
                 # the checks never loosen, the writer only gets a second chance to meet them.
-                if not recover("rewrite", limit=seconds - (perf_counter() - started)):
+                elapsed = perf_counter() - started
+                if budget and not budget.claim_rewrite(elapsed, seconds - elapsed):
                     return DraftResult(request.template, "template", reason.split(":", 1)[0])
                 retry = replace(request, feedback=(choice.reply, reason))
                 choice = await drafter(retry)
