@@ -46,16 +46,16 @@ def test_adding_a_deliverable_keeps_the_negotiated_discount():
     haggled = chat(
         KINETIC,
         "Hmm, that's above what we planned. Could we meet at $1,100?",
-        "Ok we can stretch to $1,250. That's really our ceiling.",
+        "Ok we can stretch to $1,350. That's really our ceiling.",
     )
-    # The agent stops at its deepest share (1,440 for this package); it does not propose the floor.
-    assert total(haggled) == "1500.00"
+    # Only a feasible improvement earns a concession.
+    assert total(haggled) == "1550.00"
     grown = chat(
         "Actually our CMO wants a TikTok as well. Can you add one TikTok to the package?",
         previous=haggled["sheet"],
     )
-    # 1,650 list for Reel + Stories was negotiated to 1,500: the USD 150 discount stays.
-    assert total(grown) == "2500.00"
+    # 1,650 list for Reel + Stories was negotiated to 1,550: the USD 100 discount stays.
+    assert total(grown) == "2550.00"
     assert Decimal(total(grown)) >= negotiation.floor_total(
         Terms.model_validate(grown["sheet"]["quote"]["offer_terms"]), PROFILES["lucia"]
     )

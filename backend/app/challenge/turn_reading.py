@@ -390,7 +390,9 @@ def another_product(source, prior: DealSheet, model, category_hint) -> DealSheet
         and proof.verdict == "grounded"
         and proof.evidence == words
     )
-    replacement = replacement_product(source, rejected, words, grounded_change=change)
+    replacement = replacement_product(
+        source, rejected, words, grounded_change=change, grounded_code=code if change else None
+    )
     if not replacement:
         return None
     terms = prior.terms.model_copy(update={"category": None})
@@ -652,6 +654,8 @@ def read_turn(
         for field in set(patch) - grammar_read:
             # The model restating a term as it already stands ("Fine, 1,050 works for us" read
             # as the same Reel, organic) is not a change: only a different value enters the patch.
+            if field == "deliverables" and model_reading.act == "accept" and model_reading.full_package:
+                continue
             if same_value(patch[field][0], base.get(field)):
                 patch.pop(field)
     if (

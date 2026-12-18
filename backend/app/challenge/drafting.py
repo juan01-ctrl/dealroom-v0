@@ -27,6 +27,7 @@ COURTESY = {
 
 
 VERIFIED_ACTS = {
+    "answer_targets",
     "protected_request",
     "term_changes",
     "confirm_offer",
@@ -96,6 +97,24 @@ FORBIDDEN = re.compile(
 )
 
 
+def amount_digits(digits: str) -> str:
+    cents = re.search(r"[.,](\d{1,2})$", digits)
+    whole = digits[: cents.start()] if cents else digits
+    value = str(int(whole.replace(".", "").replace(",", "")))
+    return value + "." + cents[1].ljust(2, "0") if cents and int(cents[1]) else value
+
+
+USD_TOKEN = re.compile(
+    r"\bUSD\s+((?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?))\b(?![.,]\d)"
+)
+
+
+def format_usd(reply: str, language: str) -> str:
+    """Apply the same presentation as public quotes without rewriting prose."""
+    voice = Voice({}, language)
+    return USD_TOKEN.sub(lambda m: voice.usd(amount_digits(m[1])), reply)
+
+
 def money_values(text: str) -> set[str]:
     """Amounts in a text as plain numbers ("USD 1,200" and "1.200 USD" are both "1200")."""
     values = set()
@@ -104,10 +123,7 @@ def money_values(text: str) -> set[str]:
         digits = re.sub(r"[^\d.,]", "", token)
         if not re.search(r"USD|\$|€|EUR|d[oó]lar", token, re.IGNORECASE) and YEAR.fullmatch(digits):
             continue
-        whole = re.sub(r"[.,]\d{1,2}$", "", digits) if re.search(r"[.,]\d{1,2}$", digits) else digits
-        whole = re.sub(r"[.,]", "", whole)
-        if whole:
-            values.add(str(int(whole)))
+        values.add(amount_digits(digits))
     return values
 
 
@@ -398,9 +414,9 @@ FLOOR_HINT = re.compile(
 
 def situation_values(request: "DraftRequest") -> set[str]:
     return {
-        str(int(float(value)))
+        amount_digits(value)
         for _, value in request.situation
-        if isinstance(value, str) and re.fullmatch(r"\d+(?:\.\d+)?", value)
+        if isinstance(value, str) and re.fullmatch(r"\d+(?:\.\d{1,2})?", value)
     }
 
 
@@ -657,7 +673,7 @@ async def draft_reply(
     if isinstance(choice, Written):
         if reason := written_problem(choice, request):
             return DraftResult(request.template, "template", reason.split(":", 1)[0])
-        return DraftResult(choice.reply.strip(), "model")
+        return DraftResult(format_usd(choice.reply.strip(), request.language), "model")
     if reason := check_draft(choice, request):
         return DraftResult(request.template, "template", reason)
     body = request.template.removeprefix(request.original_opener) or request.template

@@ -1,7 +1,7 @@
 """Product categories in brand messages, with negation, and grounding of the model's category hint."""
 
 import re
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -431,6 +431,10 @@ def categories_in(source, *, product_span: tuple[int, int] | None = None):
 # Some ordinary products have no pricing category pattern. Keep those identities local to
 # this check so recognizing a substitution never changes how a fresh brief is classified.
 _PRODUCT_TYPES = {
+    "stationery": (
+        r"notebooks?|sketchbooks?|paper planners?|notepads?|stationery|writing paper|"
+        r"cuadernos?|libretas?|agendas de papel|papelería|blocs? de notas"
+    ),
     "tea": r"tea|té de hierbas|infusi[oó]n(?:es)?",
     "socks": r"socks?|calcetines?|medias",
     "gummies": r"gumm(?:y|ies)|gomitas?|chews?",
@@ -444,7 +448,7 @@ def product_types(words: str) -> set[str]:
 
 
 def replacement_product(
-    source: str, rejected: dict, words: str, *, grounded_change=False
+    source: str, rejected: dict, words: str, *, grounded_change=False, grounded_code=None
 ) -> Literal["distinct", "review"] | None:
     """Require a switch in the current message and a distinct, grounded product type."""
     before = rejected.get("words") or ""
@@ -484,8 +488,19 @@ def replacement_product(
         )
     if original.intersection(product_types(source) | proposed):
         return None
-    # A verified substitution outside the independent vocabulary merits a
-    # fresh creator decision. The model alone cannot overturn a rejection.
+    # Outside the product vocabulary require independent evidence from the
+    # brand: an explicit switch AND a separate direct product description
+    # matching the model's exact current-turn span. Uncertain cases stay held.
     if not proposed:
-        return "review" if grounded_change else None
+        if not grounded_change:
+            return None
+        if (
+            grounded_code not in get_args(KnownCategory)
+            or grounded_code in original
+            or not first_match(switch, source)
+            or (named_product(source) or "").casefold() != words.casefold()
+            or SEPARATE_PRODUCTS.search(words)
+            or set(before.casefold().split()) & set(words.casefold().split())
+        ):
+            return "review"
     return "distinct"

@@ -93,8 +93,8 @@
         },
         {
           "op": "message",
-          "text": "Fine, USD 1,100.",
-          "expect": {"agreement.amount": "1100.00"}
+          "text": "Fine, USD 1,200.",
+          "expect": {"agreement.amount": "1200.00"}
         }
       ]
     },

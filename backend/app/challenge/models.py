@@ -402,6 +402,16 @@ AUTHOR_SYSTEM = SPEAKER_RULES + (
     "When the facts ask for clarification, ask one direct question. Avoid repeating "
     "the same menu in both the answer and the question. Do not thank someone for noting "
     "their own request. "
+    "Prefer two short sentences. Avoid filler, implied enthusiasm and unnecessary confirmation requests. "
+    "Use the total once. Never repeat that included fees are included or warn against adding them twice. "
+    "Address every answer_targets item directly. For total explicitly say whether the amount is "
+    "the entire price for the quoted work. For comparison put scopes and prices side by side "
+    "and identify what fits a stated budget. For feasibility state what works or what is missing. "
+    "When facts lack an answer say what remains open. Do not invent fees, tax treatment or consent. "
+    "Integrate payment terms in the sentence about scope. Avoid bureaucratic acknowledgments, "
+    "sentence fragments and sales pitches. Keep a consistent register. State the basis of "
+    "rights as quoted assumptions, not a brand request. When pricing_basis applies to the question or new quote, explain it: category exclusivity covers competing brands in the category, brand ad account means the brand runs the ads. Use USD with locale grouping and omit "
+    "zero cents. Use plain language for which account runs ads. "
     "On follow_up, continue the exchange directly. Skip introductions, thanks and repeated "
     "sales pitches. Lead with the change or answer. Address the brand directly. Avoid "
     "formulaic transitions. Use one concise sentence per decision where possible. "
@@ -421,6 +431,10 @@ AUTHOR_SYSTEM = SPEAKER_RULES + (
 )
 
 VERIFY_SYSTEM = SPEAKER_RULES + (
+    "Set answers_complete to true only if all targets are addressed or none are present. Check each answer_targets entry for a direct answer, clarification or explicit limitation. "
+    "Merely restating a rate does not answer total. Comparison requires pairing each supported "
+    "scope with its price. Reject incomplete answers as omission. Reject detached fragments or "
+    "inconsistent address as other. Do not require literal copying of fallback phrasing. "
     "Set pricing_consistent true unless the reply conflicts with pricing. Each listed "
     "included component belongs inside the quoted total. If mentioned, it must be clear "
     "that it is already covered. A fee presented as potentially additional to that total "
@@ -474,6 +488,7 @@ class Lead(BaseModel):
 
 class Faithful(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    answers_complete: bool = False
     pricing_consistent: bool = False
     faithful: bool
     issue: Literal[
@@ -515,7 +530,9 @@ def style_of(request: DraftRequest) -> str:
 def public_situation(request: DraftRequest, *, verified_only: bool = True) -> dict:
     """Updating the working sheet does not establish assent or a completed action."""
     context = {
-        k: v for k, v in request.situation if not verified_only or k in VERIFIED_ACTS or k == "pricing"
+        k: v
+        for k, v in request.situation
+        if not verified_only or k in VERIFIED_ACTS or k in {"pricing", "pricing_basis"}
     }
     if changes := context.get("term_changes"):
         context["term_changes"] = [
@@ -687,6 +704,8 @@ def model_drafter(
             max_tokens=VERIFY_TOKENS,
         )
         faithful = Faithful.model_validate_json(verdict)
+        if dict(request.situation).get("answer_targets") and not faithful.answers_complete:
+            return Written(reply, False, "omission")
         if dict(request.situation).get("pricing") and not faithful.pricing_consistent:
             return Written(reply, False, "pricing")
         verified = faithful.faithful and faithful.issue == "none"
@@ -759,6 +778,13 @@ READER_SYSTEM = (
     "Classify each question independently of other requests and claims. Asking whether or how "
     "long an existing right is included is offer_terms. Use option_price only for an explicit "
     "cost inquiry about an extra. Do not infer an amendment from a question about coverage. "
+    "When the brand asks where a revised budget leaves the negotiation, classify the question as price. "
+    "Distinguish a counter from acceptance of a published option. Restating its count does not change it. "
+    "For a quantity-only revision to one established line return act change, that same format and the new "
+    "count with the exact current clause. Never carry an earlier question into this turn. "
+    "For every question set purpose: total for whether a quoted amount covers the full scope or has "
+    "additional charges, comparison for weighing options, feasibility for whether a request works, "
+    "general otherwise. Preserve every question even alongside a correction or budget. "
     "questions: each question the brand asks, with topic price (how much, best price), offer_terms "
     "(what the current offer already covers in usage rights, paid usage or ads, whitelisting, "
     "exclusivity or payment, proposing no change), option_price (what something the offer leaves "
@@ -1152,6 +1178,8 @@ def model_lead_writer(client, provider, model, api_key=None):
                 VERIFY_TOKENS,
             )
             check = Faithful.model_validate(verdict)
+            if dict(request.situation).get("answer_targets") and not check.answers_complete:
+                return Written(reply, False, "omission")
             return Written(reply, check.faithful and check.issue == "none", check.problem)
         raw = await call(
             LEAD_SYSTEM,
@@ -1296,6 +1324,7 @@ def model_reader(client, provider, model, *, local_url=None, api_key=None):
     # Keep the bounded local reader on its recorded schema. Only the hosted
     # reader has instructions for extracting non-negotiable period evidence.
     # Package disambiguation is part of the hosted reader contract only.
+    schema["$defs"]["ReadQuestion"]["properties"].pop("purpose")
     for topic in ("package_choice", "package_comparison"):
         schema["$defs"]["ReadQuestion"]["properties"]["topic"]["enum"].remove(topic)
     schema["$defs"]["ReadPeriod"] = without_fields(schema["$defs"]["ReadPeriod"], {"mandatory_quote"})

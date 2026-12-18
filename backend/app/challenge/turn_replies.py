@@ -65,6 +65,7 @@ from .turn_common import (
     authority_claim,
     bare_why,
     cancels,
+    claims_approval,
     counter_blocked,
     ends_in_words,
     feedback_kind,
@@ -391,7 +392,7 @@ def review_reply(source: str, voice: Voice, candidate: dict, previous: dict) -> 
     elif reasons == ["category_review"]:
         holding = voice.category_review()
     else:
-        holding = voice.hold_offer() + voice.held_terms(reasons)
+        holding = voice.held_terms(reasons).strip() or voice.hold_offer()
     prior_quote = previous.get("quote") or {}
     if "below_floor" in reasons and package(prior_quote.get("offer_terms")) == package(
         candidate.get("terms")
@@ -566,7 +567,7 @@ def quote_reply(
         scope_alternative(
             offered,
             policy,
-            alternative_stage(pricing, quote, offered, policy),
+            alternative_stage(pricing),
             pricing.budget,
             premium=pricing.premium,
             previous=previous.scope_alternative,
@@ -734,6 +735,7 @@ def model_acceptance_is_plain(
     total: str,
     model: ModelReading | None = None,
     diff: "TermDiff | None" = None,
+    offered: dict | None = None,
 ) -> bool:
     """Require explicit assent in the brand's words before acting on a model reading."""
     # Only discount negation inside independently parsed, unchanged exclusions.
@@ -755,6 +757,15 @@ def model_acceptance_is_plain(
             diff.same.get(key) == 0 for key in ("exclusivity_days", "paid_usage_days")
         ):
             # An extra clause after assent must itself be assent or courtesy.
+            if offered and offered.get("exclusivity_days") and diff.same.get("paid_usage_days") == 0:
+                # Strip only a trailing reference to an included right. Additional
+                # text must still pass the ordinary whole-clause assent check.
+                remainder = re.sub(
+                    r"\s+(?:with (?:category )?exclusivity and|con exclusividad(?: de categor[ií]a)? y)\s*(?=[.!]?\s*$)",
+                    "",
+                    remainder,
+                    flags=re.I,
+                )
             clauses = assent_clauses(without_terms(remainder))
             if not clauses or "assent" not in clauses or "other" in clauses[clauses.index("assent") :]:
                 return False
@@ -1151,7 +1162,7 @@ def currency_reply(source, prior, outcome, policy):
     if sheet.get("last_asked") != ["brand_amount"] or sheet.get("status") != "clarifying":
         return outcome
     voice = Voice(policy, sheet.get("reply_language") or "en")
-    if authority_claim(source, policy) and prior.last_asked == ["brand_amount"]:
+    if claims_approval(source, policy) and prior.last_asked == ["brand_amount"]:
         return outcome | {
             "reply": voice.authority_notice(again=bool(prior.authority_noted)),
             "fixed_reply": True,
@@ -1354,6 +1365,27 @@ def pushback_step_open(turn: Turn) -> bool:
     return stage > published.stage
 
 
+def is_current_assent(turn: Turn):
+    model = turn.model_reading
+    prior = turn.prior
+    return bool(
+        model
+        and model.act == "accept"
+        and model.accept_target == "current_offer"
+        and not model.question_quotes
+        and prior.quote
+        and prior.status == "quoted"
+        and model_acceptance_is_plain(
+            turn.source,
+            turn.reading,
+            prior.quote["total"],
+            model,
+            turn.diff,
+            prior.quote.get("offer_terms"),
+        )
+    )
+
+
 def standing_offer_reply(turn: Turn):
     """An offer is on the table and the turn changes nothing: answer it and leave the offer."""
     source, prior, diff, voice = turn.source, turn.prior, turn.diff, turn.voice
@@ -1428,6 +1460,8 @@ def standing_offer_reply(turn: Turn):
         # "Can we keep net 60? Can you send the media kit?": the term change is read and priced;
         # the question is covered alongside it (cover_questions), never in its place. A
         # deliverable named in the question ("are the 3 Stories included?") is what it asks about.
+        if topic and is_current_assent(turn):
+            return None
         if topic and not (set(diff.new) - {"deliverables"} or diff.compensation_changed):
             answers = model_questions(turn.model_reading)["tool_answers"]
             found = [
@@ -1547,7 +1581,7 @@ def published_offer_reply(turn: Turn):
             )
             direct_assent = not prior.scope_alternative and REFERENTIAL_ASSENT.fullmatch(source)
             model_assent = model_target == "current_offer" and model_acceptance_is_plain(
-                source, reading, total, model_reading, diff
+                source, reading, total, model_reading, diff, published_quote.get("offer_terms")
             )
             invited_yes = prior.said("invited_deal") and bool(
                 re.fullmatch(r"\W*(?:yes|yeah|yep|s[ií])\W*", source, re.IGNORECASE)
@@ -2023,18 +2057,7 @@ def format_reply(turn: Turn, missing: list, stop):
     return None
 
 
-def questions_reply(turn: Turn, missing: list, stop):
-    """Terms are missing: ask for them, at most three at a time, saying why when it helps."""
-    source, prior, sheet, voice, policy = turn.source, turn.prior, turn.sheet, turn.voice, turn.policy
-    reading, last_reply, first_turn, fit_note = (
-        turn.reading,
-        turn.last_reply,
-        turn.first_turn,
-        turn.fit_note,
-    )
-    with_rights_note = turn.with_rights_note
-    assert sheet is not None
-    # A field whose answer could not be used gets its own sentence saying why.
+def clarification_fields(turn, missing, sheet, voice):
     issue_notes = {
         key: note
         for key in missing
@@ -2053,6 +2076,22 @@ def questions_reply(turn: Turn, missing: list, stop):
             if len(open_items) == 1
             else [voice.pick(" and ", " y ").join(open_items)]
         )
+    return issue_notes, asked_keys, questions
+
+
+def questions_reply(turn: Turn, missing: list, stop):
+    """Terms are missing: ask for them, at most three at a time, saying why when it helps."""
+    source, prior, sheet, voice, policy = turn.source, turn.prior, turn.sheet, turn.voice, turn.policy
+    reading, last_reply, first_turn, fit_note = (
+        turn.reading,
+        turn.last_reply,
+        turn.first_turn,
+        turn.fit_note,
+    )
+    with_rights_note = turn.with_rights_note
+    assert sheet is not None
+    # A field whose answer could not be used gets its own sentence saying why.
+    issue_notes, asked_keys, questions = clarification_fields(turn, missing, sheet, voice)
     # Asked last turn and still open with nothing new to say: never the same question again.
     repeat = bool(asked_keys) and set(asked_keys) <= set(prior.last_asked or ()) and not reading.patch
     if stop == "past_date" and sheet.terms.publication_date:
@@ -2091,6 +2130,18 @@ def questions_reply(turn: Turn, missing: list, stop):
         turn.model_reading
         and (turn.model_reading.unclear_items or (price_asked and missing == ["deliverables"]))
     )
+    if (
+        focused_format_question
+        and asked_keys == ["deliverables"]
+        and turn.model_reading is not None
+        and not turn.model_reading.unclear_items
+    ):
+        questions = [
+            voice.pick(
+                "the platform and format for the content", "la plataforma y el formato del contenido"
+            )
+        ]
+        price_asked = False
     menu_priced = False
     if reading.zero_budget and "brand_amount" in missing:
         other_questions = [

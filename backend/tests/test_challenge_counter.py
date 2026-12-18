@@ -130,7 +130,7 @@ def test_counter_carries_evidence_reprices_and_preserves_first_offer():
     assert "Lucía's rate stays at USD 1,920" in repeated["reply"]
     improved = decide("We can offer USD 1000.", previous=repeated["sheet"])
     assert improved["sheet"]["stage"] == 1
-    assert improved["sheet"]["quote"]["total"] == "1800.00"
+    assert improved["sheet"]["quote"]["total"] == "1920.00"
 
 
 def test_clarification_followup_skips_the_opening_greeting():
@@ -426,15 +426,15 @@ def test_brief_example_does_not_offer_less_content_for_the_same_money():
     pushed = decide("$1,800 is the most we can do.", previous=with_usage["sheet"])
     assert pushed["sheet"]["status"] == "quoted"
     assert pushed["sheet"]["stage"] == 1
-    # The alternative keeps all the content and drops the license, at the current step.
+    # The alternative keeps all the content and drops the license, at list price.
     trade = pushed["sheet"]["scope_alternative"]
     assert (
         trade["offer_terms"]["deliverables"]
         == with_usage["sheet"]["quote"]["offer_terms"]["deliverables"]
     )
     assert trade["offer_terms"]["paid_usage_days"] == 0
-    # Rounded to USD 5, never below the floor.
-    assert trade["total"] == "1560.00"
+    # The list price already fits the budget.
+    assert trade["total"] == "1650.00"
 
 
 def test_an_alternative_is_never_priced_above_its_rate_card():

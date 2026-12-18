@@ -112,7 +112,15 @@ def another_product_offered(source: str, previous: dict, sheet: dict, proof=None
         and proof.get("evidence") == words
         and proof.get("source_id") == evidence.get("message_id")
     )
-    replacement = replacement_product(source, rejected, words, grounded_change=grounded)
+    replacement = replacement_product(
+        source,
+        rejected,
+        words,
+        grounded_change=grounded,
+        grounded_code=proof["code"]
+        if grounded and proof and proof.get("code") == sheet["terms"]["category"]
+        else None,
+    )
     if replacement == "review":
         return (
             sheet.get("status") in {"clarifying", "awaiting_review"}

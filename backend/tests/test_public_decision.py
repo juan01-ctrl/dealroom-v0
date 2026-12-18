@@ -488,12 +488,12 @@ def test_changed_concession_on_same_package_leads_with_new_price():
             "We sell running apparel. Two TikTok videos in English on July 20, 2027. Net 30, organic only, no exclusivity.",
             {},
         ),
-        offer(1100),
-        offer(1150),
+        offer(1600),
+        offer(1750),
     )
     assert first["sheet"]["quote"]["total"] != next_offer["sheet"]["quote"]["total"]
     assert first["reply"].split()[:5] != next_offer["reply"].split()[:5]
-    assert "950" in next_offer["reply"]
+    assert "1,850" in next_offer["reply"]
 
 
 def test_booking_with_grounded_scope_and_date_is_not_a_profile_lookup():

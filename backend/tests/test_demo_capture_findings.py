@@ -119,14 +119,14 @@ def test_a_second_push_holds_the_price_without_hinting_at_room(conversation):
     )
     first = chat.say("That's too expensive for us. Can you do 1,400?")
     price = chat.snapshot["deal"]["quote"]["total"]
-    assert "USD 1,135" in first, first
+    assert "USD 1,200" in first, first
     # Claude read the push as one ("pushback"); the grammar alone takes another path.
     for reading in (None, {"act": "pushback"}):
         reply = chat.say("Still too high. Could you do better than that?", reading=reading)
         assert chat.snapshot["deal"]["quote"]["total"] == price
         assert "see what's possible" not in reply, reply
         assert " rate " not in reply.replace("'s rate", ""), reply
-        assert "USD 1,135" in reply, reply
+        assert "USD 1,200" in reply, reply
 
 
 def test_a_quote_with_a_question_about_its_terms_states_them_once(conversation):
