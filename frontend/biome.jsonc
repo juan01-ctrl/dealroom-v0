@@ -1,0 +1,10 @@
+{
+  "files": { "includes": ["src/**", "tests/**", "!src/api.generated.ts"] },
+  "overrides": [
+    {
+      // The shared stylesheet uses cascade order and specificity together.
+      "includes": ["src/styles.css"],
+      "linter": { "rules": { "style": { "noDescendingSpecificity": "off" } } }
+    }
+  ]
+}

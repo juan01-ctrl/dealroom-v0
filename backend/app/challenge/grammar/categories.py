@@ -452,7 +452,7 @@ def replacement_product(source: str, rejected: dict, words: str) -> bool:
     original = product_types(before) | {rejected.get("category")}
     # "En vez de las gomitas" explicitly excludes the old item. Only discount
     # that noun, never the rest of the clause or a subsequent mention.
-    for kind in original.intersection(_PRODUCT_TYPES):
+    for kind in _PRODUCT_TYPES.keys() & {key for key in original if isinstance(key, str)}:
         source = re.sub(
             rf"\b(?:instead of|en vez de|en lugar de) (?:the |las |los )?(?:{_PRODUCT_TYPES[kind]})\b",
             "",

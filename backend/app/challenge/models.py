@@ -21,6 +21,7 @@ from .drafting import (
 )
 from .grammar.categories import CATEGORY_MEANINGS
 from .grammar.deliverables import count_answer
+from .model_retry import post_model
 from .scope_coverage import scope_descriptions
 from .stream_progress import StreamProgress, calibrated_limits, samples
 from .term_changes import durations
@@ -151,7 +152,8 @@ async def claude_messages(client: httpx.AsyncClient, api_key: str, model: str, *
 async def _claude_messages(client, api_key, model, event, **fields):
     reasoning = claude_reasoning(model)
     output_config = {**reasoning.pop("output_config", {}), **fields.pop("output_config", {})}
-    response = await client.post(
+    response = await post_model(
+        client,
         "https://api.anthropic.com/v1/messages",
         headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
         json={
@@ -526,7 +528,8 @@ def model_drafter(
         started = perf_counter()
         if provider == "local":
             with provider_attempt("local", "draft", LOCAL_LEAD_SYSTEM, lead_schema):
-                response = await client.post(
+                response = await post_model(
+                    client,
                     f"{local_url.rstrip('/')}/api/chat",
                     json={
                         "model": model,
@@ -967,7 +970,9 @@ def model_lead_writer(client, provider, model, api_key=None):
     async def write(request: DraftRequest) -> Opening | Written:
         if VERIFIED_ACTS.intersection(dict(request.situation)):
             if provider != "local":
-                return await full(request)
+                reply = await full(request)
+                assert isinstance(reply, Written)
+                return reply
             # The validated facts already describe the live offer. Old terms
             # compete with them and consume the local verification budget.
             acts = VERIFIED_ACTS.intersection(dict(request.situation))
@@ -1025,7 +1030,7 @@ def local_qualification(raw: dict) -> dict:
         qualified = Qualification.model_validate(raw)
     except ValidationError:
         return {}
-    fields = {"language": qualified.language, "intent": qualified.intent}
+    fields: dict = {"language": qualified.language, "intent": qualified.intent}
     if (hint := qualified.category_hint) and len(hint.span.strip()) >= 2:
         code = "restricted" if hint.restricted else hint.category
         fields["category"] = {

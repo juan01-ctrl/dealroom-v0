@@ -20,7 +20,7 @@ def measurements():
 
 
 @lru_cache(maxsize=16)
-def history(provider, model, prompt_hash):
+def history(provider, model, prompt_hash):  # noqa: ARG001 - arguments partition the LRU cache
     return measurements()
 
 

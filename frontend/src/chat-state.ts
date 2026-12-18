@@ -1,4 +1,7 @@
-export type Creator = { id: string; name: string };
+import type { components } from "./api.generated";
+
+type Schema = components["schemas"];
+export type Creator = Schema["Creator"];
 type MessageKind = "message" | "holding" | "activity";
 export type Message = { id: number; role: "brand" | "agent"; text: string; kind?: MessageKind; created_at?: string | null };
 

@@ -14,12 +14,11 @@ APP = Path(__file__).resolve().parents[1] / "app"
 GRANDFATHERED = {
     "challenge/agreements.py:submit": 176,
     "challenge/api.py:create_app": 223,
-    "challenge/negotiation.py:price": 179,
-    "challenge/negotiation.py:cover_questions": 188,
+    "challenge/turn_pricing.py:price": 179,
+    "challenge/turn_questions.py:cover_questions": 188,
     "challenge/negotiation.py:read_and_price": 205,
     "challenge/terms.py:parse_scope_edit": 160,
     "challenge/terms.py:term_patch": 277,
-    "challenge/workflow.py:process_one": 156,
 }
 
 

@@ -85,6 +85,7 @@ export function Conversation({ id, messages, thinking, phase = null, agentLabel 
   }, []);
 
   // Opening a conversation starts at its newest message.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The chat and message changes deliberately retrigger scrolling.
   useLayoutEffect(() => {
     following.current = true;
     setUnseen(false);
@@ -93,6 +94,7 @@ export function Conversation({ id, messages, thinking, phase = null, agentLabel 
 
   const last = messages.at(-1);
   const signature = `${messages.length}:${last?.text.length ?? 0}:${thinking}`;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The chat and message changes deliberately retrigger scrolling.
   useEffect(() => {
     if (following.current) bottomOf(end.current)?.scrollIntoView?.({ block: "end", behavior: reducedMotion() ? "auto" : "smooth" });
     else setUnseen(true);

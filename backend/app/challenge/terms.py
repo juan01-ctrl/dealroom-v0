@@ -1335,7 +1335,7 @@ def term_patch(
         # An opening that scopes its own license ("Paid usage on the Reel only") points at the
         # package it states in the same message.
         try:
-            stated = Terms(deliverables=lines)
+            stated = Terms.model_validate({"deliverables": lines})
         except ValueError:
             stated = None
         if stated:
@@ -1372,7 +1372,7 @@ def term_patch(
             )
             stated, _ = detect_deliverables(plain)
             if stated:
-                baseline = Terms(deliverables=stated)
+                baseline = Terms.model_validate({"deliverables": stated})
         ambiguous = (
             scope_edit.reference is None
             and current

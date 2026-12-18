@@ -96,6 +96,7 @@ export function CreatorInbox({ client, creator, onOpen }: {
     };
   }, []);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The refresh triggers are explicit so a decision does not start a duplicate fetch.
   useEffect(() => {
     let active = true;
     // A background re-read keeps the rows on screen and stays quiet if it fails: the next one
@@ -130,7 +131,8 @@ export function CreatorInbox({ client, creator, onOpen }: {
       setRevision((value) => value + 1);
     }} />
     <div className="inbox-toolbar">
-      <div className="inbox-tabs" aria-label="Inbox filter">
+      {/* biome-ignore lint/a11y/useSemanticElements: This is a named group of filter buttons in a toolbar. */}
+      <div className="inbox-tabs" role="group" aria-label="Inbox filter">
         <button className="secondary" type="button" aria-pressed={!filtered} onClick={() => {
           // Clear the list in the same render, so the other tab's rows never show under this one.
           if (filtered) { setRows(null); setFiltered(false); }

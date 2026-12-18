@@ -222,7 +222,7 @@ def guidance_prices(instruction: str) -> list[str]:
 
 # "Ask them to…", "can you tell them that…", "pediles que…": what the creator wants put to the
 # brand. ``say`` when the creator states something ("tell them that the date is too close").
-_RELAY_VERBS = (
+_RELAY_VERBS: tuple[tuple[Literal["en", "es"], Literal["ask", "say"], str], ...] = (
     (
         "en",
         "ask",
@@ -275,8 +275,9 @@ def creator_condition(instruction: str) -> Condition | None:
         or re.search(_PRIVATE_LIMIT, text, re.IGNORECASE)
     ):
         return None
-    for language, verb, pattern in _RELAY_VERBS:
-        if asked := re.match(pattern, text, re.IGNORECASE):
+    for relay in _RELAY_VERBS:
+        if asked := re.match(relay[2], text, re.IGNORECASE):
+            language, verb, _ = relay
             break
     else:
         # "Maybe something a bit lower" is a thought about the price, for the agent alone.

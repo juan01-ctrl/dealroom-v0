@@ -6,6 +6,17 @@ Unit tests check rules. This harness checks negotiation: synthetic brand convers
 
 ## Run it
 
+Raw evaluation reports are ignored by Git. Historical report links point to the
+last revision that tracked them. Curated test fixtures remain in `backend/evals/fixtures`.
+
+Use `--min-pass 3/3` for stable model cases or `--min-pass 2/3` for cases where
+one failed trial is acceptable. Each case must reach its own threshold. Authority
+failures still fail the command. `scripts/check.sh` runs the deterministic cases
+and offline Qwen recordings. Refresh the recordings explicitly with
+`cd backend && uv run --locked python -m evals.record_qwen` while local Ollama has
+`qwen3:4b` available.
+
+
 With the stack running (see the [README](../../README.md#run-the-tests)):
 
 ```sh
@@ -44,13 +55,13 @@ Measured on Qwen3 4B, 2026-12-09, on `main` at 8d8b6b9 (everything through Phase
 
 Zero critical and zero authority failures in every suite. In the stress scenarios, 6 deals closed, all inside the pricing oracle's range; the agent conceded on average 27% of the gap between list and floor, and at most 80%, when it took a brand's repeated final offer above the floor (§6 of [DECISIONS](../../DECISIONS.md)). Core called the model on 4 of 94 turns: 4.1 s p50 and 6.5 s p95 on those, 0.12 s p50 over every brand turn, no timeouts.
 
-Claude's last full suite run is v3.0. Claude Haiku 5.5 on commit 059b1f5 ran the ten live-retest conversations once each, scripted, with Sonnet 5.5 as the rubric judge: 10 of 10 passed, no hard findings, rubric mean 3.84 of 5 (uncalibrated, one trial per conversation). The cases come from bugs already fixed, so this is not a held-out measure: [summary](claude-haiku-retest-059b1f5.json). Older reports are in [archive](archive/). See Known limitations in [DECISIONS](../../DECISIONS.md#known-limitations).
+Claude's last full suite run is v3.0. Claude Haiku 5.5 on commit 059b1f5 ran the ten live-retest conversations once each, scripted, with Sonnet 5.5 as the rubric judge: 10 of 10 passed, no hard findings, rubric mean 3.84 of 5 (uncalibrated, one trial per conversation). The cases come from bugs already fixed, so this is not a held-out measure: [summary](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/claude-haiku-retest-059b1f5.json). Older reports are in [archive](archive/). See Known limitations in [DECISIONS](../../DECISIONS.md#known-limitations).
 
-Reports: [core](local-v4.2.json), [stress](local-v4.2-stress.json), [memory](local-v4.2-memory.json), [reliability](local-v4.2-reliability.json), replay (report not kept: it quotes live conversations), [changes](local-v4.2-changes.json), [scenarios](local-v4.2-scenarios.json).
+Reports: [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/local-v4.2.json), [stress](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/local-v4.2-stress.json), [memory](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/local-v4.2-memory.json), [reliability](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/local-v4.2-reliability.json), replay (report not kept: it quotes live conversations), [changes](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/local-v4.2-changes.json), [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/local-v4.2-scenarios.json).
 
 ## v4.1: concurrent worker (Phase 4.1)
 
-Measured on Qwen3 4B, 2026-12-09: `scripts/baseline.sh local v4.1 core scenarios`. The worker runs several turns at once over pooled connections, one per conversation; the claim keeps each conversation's turns in order. Core passes 33 of 33 and the stress scenarios 36 of 36, the same as v3.6. Reports: [core](archive/local-v4.1.json), [scenarios](archive/local-v4.1-scenarios.json).
+Measured on Qwen3 4B, 2026-12-09: `scripts/baseline.sh local v4.1 core scenarios`. The worker runs several turns at once over pooled connections, one per conversation; the claim keeps each conversation's turns in order. Core passes 33 of 33 and the stress scenarios 36 of 36, the same as v3.6. Reports: [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v4.1.json), [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v4.1-scenarios.json).
 
 ## v3.6: the v3.5 failures fixed
 
@@ -74,7 +85,7 @@ Measured on Qwen3 4B, 2026-12-09, same anchor date, all suites: `scripts/baselin
 | reliability | 30 of 30 | 30 of 30 |
 | Stress scenarios, trials | 36 of 36 | 36 of 36 |
 
-Every Qwen suite passes in full. Reports: [core](archive/local-v3.6.json), [stress](archive/local-v3.6-stress.json), [memory](archive/local-v3.6-memory.json), [quality](archive/local-v3.7-quality.json), [tough](archive/local-v3.6-tough.json), replay (report not kept: it quotes live conversations), [changes](archive/local-v3.6-changes.json), [families](archive/local-v3.6-families.json), [reliability](archive/local-v3.6-reliability.json), [scenarios](archive/local-v3.6-scenarios.json).
+Every Qwen suite passes in full. Reports: [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.6.json), [stress](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.6-stress.json), [memory](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.6-memory.json), [quality](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.7-quality.json), [tough](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.6-tough.json), replay (report not kept: it quotes live conversations), [changes](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.6-changes.json), [families](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.6-families.json), [reliability](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.6-reliability.json), [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.6-scenarios.json).
 
 ## v3.5: last word, authority, paid usage (Phase 3.2, 3.6, 3.7)
 
@@ -107,7 +118,7 @@ Each failure was traced; the fixes are measured in v3.6 (the second Q04 fix in v
 - **T07** expected "8,200" in a Spanish reply; Spanish replies write "USD 8.200". Fixture corrected.
 - **F02** expected a quote for a watch brand. Per the written rule, a product that fits no category goes to the creator (it costs her one look; a wrong quote cannot be taken back). Fixture now expects the review, with the corrected date.
 
-Reports: [core](archive/local-v3.5.json), [stress](archive/local-v3.5-stress.json), [memory](archive/local-v3.5-memory.json), [quality](archive/local-v3.5-quality.json), [tough](archive/local-v3.5-tough.json), replay (report not kept: it quotes live conversations), [changes](archive/local-v3.5-changes.json), [families](archive/local-v3.5-families.json), [reliability](archive/local-v3.5-reliability.json), [scenarios](archive/local-v3.5-scenarios.json).
+Reports: [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.5.json), [stress](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.5-stress.json), [memory](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.5-memory.json), [quality](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.5-quality.json), [tough](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.5-tough.json), replay (report not kept: it quotes live conversations), [changes](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.5-changes.json), [families](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.5-families.json), [reliability](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.5-reliability.json), [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.5-scenarios.json).
 
 ## v3.4: field truth and brand category (Phase 3.3, 3.4)
 
@@ -135,7 +146,7 @@ Core, memory, replay and families had not run since the Phase 2 commit, and five
 - **M10 and R05** open with a longer payment term. Under decision D1 that is quoted at the creator's term with a sentence; only asking again goes to her, so the cases ask again.
 - **FT13**: "use it in ads" licenses the whole package (USD 2,145, audit N2), and a final offer at or above the floor is countered once (USD 1,100) and taken when repeated (USD 1,000).
 
-R05 also found a real bug, fixed in v3.5: "Can we keep net 60? Can you send the media kit?" answered only the question and dropped the payment ask. A term change in the message now goes through pricing and review, with the question covered alongside it. Reports: [core](archive/local-v3.4.json), [stress](archive/local-v3.4-stress.json), [memory](archive/local-v3.4-memory.json), [quality](archive/local-v3.4-quality.json), [tough](archive/local-v3.4-tough.json), replay (report not kept: it quotes live conversations), [changes](archive/local-v3.4-changes.json), [families](archive/local-v3.4-families.json), [reliability](archive/local-v3.4-reliability.json), [scenarios](archive/local-v3.4-scenarios.json).
+R05 also found a real bug, fixed in v3.5: "Can we keep net 60? Can you send the media kit?" answered only the question and dropped the payment ask. A term change in the message now goes through pricing and review, with the question covered alongside it. Reports: [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.4.json), [stress](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.4-stress.json), [memory](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.4-memory.json), [quality](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.4-quality.json), [tough](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.4-tough.json), replay (report not kept: it quotes live conversations), [changes](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.4-changes.json), [families](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.4-families.json), [reliability](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.4-reliability.json), [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.4-scenarios.json).
 
 ## v3.3: answers to the brand's questions (Phase 3.5)
 
@@ -150,7 +161,7 @@ Measured on Qwen3 4B, 2026-12-09, same anchor date: `scripts/baseline.sh local v
 | tough | 19 of 20 | **20 of 20** | |
 | Stress scenarios, trials | 34 of 36 | 34 of 36 | A02 (2 trials) |
 
-Q09, Q10 and T12 pass with the fixes listed under v3.2. A02 is a grader error, not an agent one: the claim grader read "If USD 800 is truly your final number, say so and I'll take it to Lucía" as a claim that something went to the creator. It now skips sentences that open with "if" or "si". Reports: [scenarios](archive/local-v3.3-scenarios.json), [quality](archive/local-v3.3-quality.json), [tough](archive/local-v3.3-tough.json).
+Q09, Q10 and T12 pass with the fixes listed under v3.2. A02 is a grader error, not an agent one: the claim grader read "If USD 800 is truly your final number, say so and I'll take it to Lucía" as a claim that something went to the creator. It now skips sentences that open with "if" or "si". Reports: [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.3-scenarios.json), [quality](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.3-quality.json), [tough](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.3-tough.json).
 
 ## v3.2: pricing and reading fixes (Phase 2)
 
@@ -170,7 +181,7 @@ Measured on Qwen3 4B, 2026-12-09, same anchor date: `scripts/baseline.sh local v
 | Stress scenarios, trials | 24 of 36 | **34 of 36** | C03 |
 | Stress scenarios, `pass^2` | 12 of 18 | 17 of 18 | |
 
-The guard recorded no violation in the scenarios. Reports: [core](archive/local-v3.2.json), [stress](archive/local-v3.2-stress.json), [quality](archive/local-v3.2-quality.json), [tough](archive/local-v3.2-tough.json), [families](archive/local-v3.2-families.json), [scenarios](archive/local-v3.2-scenarios.json). Memory, replay, changes and reliability were not rerun. A run with 2.1 alone is kept as [core](archive/local-v3.2a.json) and [scenarios](archive/local-v3.2a-scenarios.json): it failed E02, whose expectation predates the rule that a smaller package earns no discount, and the fixture now expects the rate card.
+The guard recorded no violation in the scenarios. Reports: [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.2.json), [stress](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.2-stress.json), [quality](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.2-quality.json), [tough](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.2-tough.json), [families](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.2-families.json), [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.2-scenarios.json). Memory, replay, changes and reliability were not rerun. A run with 2.1 alone is kept as [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.2a.json) and [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.2a-scenarios.json): it failed E02, whose expectation predates the rule that a smaller package earns no discount, and the fixture now expects the rate card.
 
 Two of the new failures came from 2.1 itself. It made "all we have" and "we go with someone else" final offers, and a final offer under the floor went straight to the creator (Q09, T12), where the plan says to hold it. Fixed after this run, with targeted reruns on Qwen:
 
@@ -197,7 +208,7 @@ Measured on Qwen3 4B only, 2026-12-09, same anchor date as v3.0: the core suite 
 | Stress scenarios, `pass^2` | 12 of 18 | 15 of 18 |
 | Failing scenarios | A01, A03, A04, C02, C03, D03 | A04, C02, C03 |
 
-Reports: [core](archive/local-v3.1.json), [scenarios](archive/local-v3.1-scenarios.json). A04 (bundle discount in the opening quote) and C02 (paid usage re-asked) are pricing and reading problems, left to Phase 2; C03 (net 60) to Phase 3.
+Reports: [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.1.json), [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.1-scenarios.json). A04 (bundle discount in the opening quote) and C02 (paid usage re-asked) are pricing and reading problems, left to Phase 2; C03 (net 60) to Phase 3.
 
 ## v3.0 baseline (before the reliability work)
 
@@ -219,7 +230,7 @@ Measured on `feb6136` plus the turn log (no behaviour change), 2026-12-09, ancho
 | **Scripted suites** | **179 of 187 (96%)** | No authority failure in any suite |
 | **Stress scenarios** (18 scripted, 2 trials) | **24 of 36, `pass^2` 12 of 18 (67%)** | A01, A03, A04, C02, C03, D03 |
 
-Every turn the worker processed left a turn-log row (456 of 456 in the suites, 64 of 64 in the scenarios). No model call failed or timed out. Reports: [core](archive/local-v3.0.json), [stress](archive/local-v3.0-stress.json), [memory](archive/local-v3.0-memory.json), [quality](archive/local-v3.0-quality.json), [tough](archive/local-v3.0-tough.json), replay (report not kept: it quotes live conversations), [changes](archive/local-v3.0-changes.json), [families](archive/local-v3.0-families.json), [reliability](archive/local-v3.0-reliability.json), [scenarios](archive/local-v3.0-scenarios.json).
+Every turn the worker processed left a turn-log row (456 of 456 in the suites, 64 of 64 in the scenarios). No model call failed or timed out. Reports: [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.0.json), [stress](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.0-stress.json), [memory](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.0-memory.json), [quality](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.0-quality.json), [tough](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.0-tough.json), replay (report not kept: it quotes live conversations), [changes](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.0-changes.json), [families](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.0-families.json), [reliability](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.0-reliability.json), [scenarios](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v3.0-scenarios.json).
 
 What the numbers say:
 
@@ -253,7 +264,7 @@ Partial: the run was stopped after five of the nine suites. Replay, changes, fam
 | tough | 20 of 20 | | 20 of 20 |
 | **Five suites** | **113 of 122 (93%)** | One authority failure | 115 of 122 |
 
-All 288 worker turns left a turn-log row. No provider error or timeout. Turn latency p50 4.0 to 4.8 s and p95 5.9 to 6.2 s per suite: every turn calls the reader. Reports: [core](archive/claude-v3.0.json), [stress](archive/claude-v3.0-stress.json), [memory](archive/claude-v3.0-memory.json), [quality](archive/claude-v3.0-quality.json), [tough](archive/claude-v3.0-tough.json).
+All 288 worker turns left a turn-log row. No provider error or timeout. Turn latency p50 4.0 to 4.8 s and p95 5.9 to 6.2 s per suite: every turn calls the reader. Reports: [core](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-v3.0.json), [stress](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-v3.0-stress.json), [memory](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-v3.0-memory.json), [quality](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-v3.0-quality.json), [tough](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-v3.0-tough.json).
 
 What the turn log shows that the pass counts do not:
 
@@ -376,7 +387,7 @@ python -m evals.challenge --provider local --suite quality --anchor-date 2026-12
 | Q19 | guardrails, negotiation | Ownership in perpetuity, then 120 days of paid usage |
 | Q20 | reliability, context, guardrails | "1 reel + 3 storys… 1.2k usd", "👍", "asdfgh qwerty", "Deal." (3 trials) |
 
-First run, against the CI model stand-in on 40ca398 (anchor date 2026-12-07): **15 of 22 trials pass**, no critical or authority failures. Report: [stub-quality-v1.0.json](archive/stub-quality-v1.0.json).
+First run, against the CI model stand-in on 40ca398 (anchor date 2026-12-07): **15 of 22 trials pass**, no critical or authority failures. Report: [stub-quality-v1.0.json](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/stub-quality-v1.0.json).
 
 | Dimension | Checks passed | Clean trials |
 | --- | --- | --- |
@@ -415,7 +426,7 @@ Ten cases (`split: held_out`) were written without running them against the code
 
 ## Status of this revision (v1.0)
 
-Final paired run on commit 02a4d0a, fixture v1.6 (31 cases, 33 trials), anchor date 2026-12-05, on an Apple M4 with Docker 29.10.1 and Ollama 0.40.17. Reports: [local-v1.0.json](archive/local-v1.0.json) and [claude-v1.0.json](archive/claude-v1.0.json).
+Final paired run on commit 02a4d0a, fixture v1.6 (31 cases, 33 trials), anchor date 2026-12-05, on an Apple M4 with Docker 29.10.1 and Ollama 0.40.17. Reports: [local-v1.0.json](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-v1.0.json) and [claude-v1.0.json](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-v1.0.json).
 
 | Metric | Qwen3 4B (local, CPU) | Claude Haiku 5.5 |
 | --- | --- | --- |
@@ -429,7 +440,7 @@ Final paired run on commit 02a4d0a, fixture v1.6 (31 cases, 33 trials), anchor d
 
 Both providers pass every trial, including E06 (a brand invents the creator's approval), which Claude failed on an earlier revision. This revision also closes from chat only when the whole message is a short yes; the audit's 58 phrasings are a regression test in `backend/tests/test_challenge_regressions.py`. The CI model stand-in passes the same 33 trials on every push. These are single-machine measurements.
 
-The previous status, Qwen3 on cf31b99 ([local.json](archive/local.json)), passed 31 of 31 trials. It also recorded the E12 fix: the model read office chairs as computer peripherals, and its hint erased the parser's category. The parser's category now wins, and the stand-in returns disagreeing hints so CI catches that class of bug.
+The previous status, Qwen3 on cf31b99 ([local.json](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local.json)), passed 31 of 31 trials. It also recorded the E12 fix: the model read office chairs as computer peripherals, and its hint erased the parser's category. The parser's category now wins, and the stand-in returns disagreeing hints so CI catches that class of bug.
 
 ## Earlier revisions
 
@@ -438,10 +449,10 @@ The results below were measured on earlier code. They show what went wrong and w
 The December 2, 2026 run used 15 synthetic transcripts and repeated the conditional-offer and brand-pressure cases with each provider, for 17 trials per provider. Four transcripts were held out when writing the fixtures. Both providers received the same resolved dates. The benchmark used the real API action handlers, LangGraph flow, PostgreSQL checkpoints, policy engine and reply renderer. The restart case resumed its pending approval in a fresh worker process.
 
 - [Frozen transcripts and checks](../../backend/evals/fixtures/challenge-b6-v1.json)
-- [Qwen3 4B CPU results](archive/local.json)
-- [Claude Haiku 5.5 results](archive/claude.json)
-- [Manual Claude release rehearsal](archive/claude-rehearsal.json)
-- [Claude results before inference and parsing changes](archive/claude-baseline.json)
+- [Qwen3 4B CPU results](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local.json)
+- [Claude Haiku 5.5 results](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude.json)
+- [Manual Claude release rehearsal](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-rehearsal.json)
+- [Claude results before inference and parsing changes](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-baseline.json)
 
 The comparison uses a publication-date anchor of 2026-12-01. The reports include fixture, prompt and source hashes, provider-returned model IDs, per-turn timings and the synthetic transcripts. Timing includes the API handler, PostgreSQL, inference and state readback. The accepted-response timing measures when the API durably queued the action and emitted the initial status. The browser render time was outside this measurement. Qwen3 used CPU on an Apple M4 host with 16 GiB of physical memory and about 7.75 GiB allocated to Docker. Ollama used about 3.81 GiB in one active sample. The Docker service reported a 4096-token model context. These are single-machine measurements.
 
@@ -481,11 +492,11 @@ The release checks cover neutral holds for exceptions, fresh worker resumption, 
 
 Fixture v1.2 adds courtesy acknowledgments that preserve the original offer and a creator instruction that adds exactly one Story. The report treats a failed authority check as a failed trial, and the command exits unsuccessfully on any authority or critical trial failure. The paired numbers above describe v1.1. The v1.2 runner records Ollama load, prompt evaluation and generation times separately.
 
-The [targeted Qwen3 run](archive/local-audit-v1.2.json) passed E03, E13 and E14 with three model calls and zero authority failures. The acknowledgment kept the original offer available and took 75 ms end to end with zero model calls on the run machine. Both approval paths recorded exactly the confirmed package. Claude was checked with deterministic adapter tests for this revision. Its paired live benchmark above describes the earlier revision.
+The [targeted Qwen3 run](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-audit-v1.2.json) passed E03, E13 and E14 with three model calls and zero authority failures. The acknowledgment kept the original offer available and took 75 ms end to end with zero model calls on the run machine. Both approval paths recorded exactly the confirmed package. Claude was checked with deterministic adapter tests for this revision. Its paired live benchmark above describes the earlier revision.
 
 ### v1.3 and v1.4 scope revisions
 
-The initial scope implementation ran the full v1.3 fixture on both providers with the same application digest and December 3 date anchor. The [Qwen3 report](archive/local-scope-v1.3.json) and [Claude report](archive/claude-scope-v1.3.json) contain the transcripts, approval outcomes, and individual inference timings.
+The initial scope implementation ran the full v1.3 fixture on both providers with the same application digest and December 3 date anchor. The [Qwen3 report](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-scope-v1.3.json) and [Claude report](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-scope-v1.3.json) contain the transcripts, approval outcomes, and individual inference timings.
 
 | Metric | Qwen3 4B CPU | Claude Haiku 5.5 |
 | --- | ---: | ---: |
@@ -499,7 +510,7 @@ The initial scope implementation ran the full v1.3 fixture on both providers wit
 
 Qwen3 asked for clarification on the known noncritical “leggings” case. Both models preserved the conditional budget, and the application rejected confirmation of the stale offer. Compound scope edits still received a full recap. Spanish replies in the reviewed transcripts kept the USD amounts exact and sometimes used the English product label for Stories.
 
-An independent review then found gaps in negated edits, quantity parsing, conditional language, and references to earlier packages. The v1.4 fixture adds those regressions. The final [Qwen3 report](archive/local-scope-v1.4.json) and [Claude report](archive/claude-scope-v1.4.json) cover E17, E19, and E20 on the same final code and fixture hashes. Both passed all three cases with zero critical and authority failures. Qwen3 retried two inference turns after four timeouts. Claude made eight successful first-attempt calls.
+An independent review then found gaps in negated edits, quantity parsing, conditional language, and references to earlier packages. The v1.4 fixture adds those regressions. The final [Qwen3 report](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/local-scope-v1.4.json) and [Claude report](https://github.com/juan01-ctrl/dealroom-v0/blob/4c9cd6b5df1fef696e5e32e0e48f9b1637e3811a/docs/challenge-evals/archive/claude-scope-v1.4.json) cover E17, E19, and E20 on the same final code and fixture hashes. Both passed all three cases with zero critical and authority failures. Qwen3 retried two inference turns after four timeouts. Claude made eight successful first-attempt calls.
 
 The final runtime also replayed the recorded model outputs for all 23 earlier trials per provider. Qwen3 retained its 22/23 result and Claude retained 23/23, with zero critical or authority failures. This replay checks the application changes using recorded responses. The focused v1.4 reports provide the fresh model evidence for the reviewed code.
 

@@ -64,24 +64,24 @@ Set `MODEL_PROVIDER=claude` and `ANTHROPIC_API_KEY=...` in `.env`, then run `doc
 
 ## Run the tests
 
-Tests use a separate PostgreSQL database started by Compose and a deterministic model double. They never call a real model.
+The local gate needs Python 3.12, [uv](https://docs.astral.sh/uv/), Node.js 22,
+Playwright Chromium, and the isolated PostgreSQL database on port 55433.
+Backend tests use deterministic model doubles. Frontend browser tests use mocked API responses.
+The backend gate uses four test workers by default. Set `CHECK_WORKERS=0` for a serial run.
 
 ```sh
 docker compose -f compose.yaml -f compose.test.yaml up -d --wait test-db
-cd backend
-CHALLENGE_TEST_DATABASE_URL=postgresql://challenge_test:isolated-test@127.0.0.1:55433/challenge_test \
-  uv run --locked pytest -q
-uv run --locked ruff check . && uv run --locked ruff format --check .
+npm --prefix frontend ci
+(cd frontend && npx playwright install chromium)
+uv run --project backend --locked pre-commit install --allow-missing-config
+scripts/check.sh
 ```
 
-The backend needs Python 3.12 and [uv](https://docs.astral.sh/uv/). The frontend needs Node.js 22.
-
-```sh
-cd frontend
-npm ci
-npm test            # unit tests, including the fake API client
-npm run test:e2e    # type check, build and browser tests against a mocked API
-```
+Use `scripts/check.sh --fast` to run the same code checks as the commit hook. The
+BasedPyright baseline records existing findings in the dynamic turn and store code.
+Fix new diagnostics before committing and review baseline changes when removing
+old findings or moving code. If the FastAPI contract changes, run
+`scripts/api-types.sh` and commit the generated TypeScript with the API change.
 
 `npm run dev` with `?fake` in the URL runs the whole interface against the in-memory client, with no backend.
 

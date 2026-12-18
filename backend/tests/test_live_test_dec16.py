@@ -267,18 +267,13 @@ def test_a_server_error_is_tried_again_and_both_attempts_are_logged():
     assert first["error"] == "HTTPStatusError" and first["status"] == 503 and "seconds" in first
 
 
-def test_a_rate_limit_waits_as_long_as_the_provider_asks(monkeypatch):
-    import asyncio
+def test_a_rate_limit_waits_as_long_as_the_provider_asks():
+    from time import monotonic
 
-    waited = []
-
-    async def sleep(seconds):
-        waited.append(seconds)
-
-    monkeypatch.setattr(asyncio, "sleep", sleep)
     reader = reader_that(refused(429, {"retry-after": "2"}), READ)
+    started = monotonic()
     reading, _, _ = model_read(reader)
-    assert reading is not None and waited == [2.0]
+    assert reading is not None and monotonic() - started >= 2
     # A wait that does not fit in what is left of the turn ends the read instead.
     reader = reader_that(refused(429, {"retry-after": "600"}), READ)
     reading, _, returned = model_read(reader)

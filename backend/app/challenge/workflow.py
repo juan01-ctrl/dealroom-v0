@@ -1,7 +1,7 @@
 import asyncio
 import logging
 from datetime import UTC, datetime
-from time import perf_counter
+from time import monotonic, perf_counter
 from typing import Literal, TypedDict, get_args
 from uuid import NAMESPACE_URL, uuid5
 
@@ -26,8 +26,9 @@ from .grammar.common import current_message_text, first_match
 from .grammar.intent import SPAM
 from .grammar.language import clear_language
 from .guard import check_turn, guard_mode, same_reply
+from .model_retry import graph_request, model_node
 from .negotiation import ScopedOffer, negotiate, scoped_guidance
-from .reader import validate_read, wants_model_read
+from .reader import ModelReading, validate_read, wants_model_read
 from .sender import greet_sender
 from .term_changes import account_changes, classify_changes, repair_targets
 from .turn_budget import active_budget, available, for_runtime, persist, recover
@@ -43,6 +44,7 @@ from .turn_log import (
     turn_record,
     write_turn,
 )
+from .turn_logging import turn_ids
 from .voice import LABELS, Voice
 
 logger = logging.getLogger(__name__)
@@ -278,26 +280,6 @@ def with_format_codes(raw: dict | None, rates: dict) -> dict | None:
     return raw | {"package": raw["package"] | {"items": mapped}}
 
 
-def retry_wait(error: Exception) -> float | None:
-    """Seconds to wait before reading again, or None when a second call cannot do better.
-
-    A timeout, a dropped connection and a server error are worth one more try at once. A rate
-    limit is worth it after the wait the provider asks for. A rejected request (400, 401, 403)
-    and an answer that is not the schema would fail the same way again.
-    """
-    if isinstance(error, TimeoutError | httpx.TransportError):
-        return 0.0
-    if not isinstance(error, httpx.HTTPStatusError):
-        return None
-    status = error.response.status_code
-    if status == 429:
-        try:
-            return max(0.0, float(error.response.headers.get("retry-after", 1)))
-        except ValueError:
-            return 1.0
-    return 0.0 if status >= 500 else None
-
-
 EVIDENCED_EARLIER = ("deliverables", "publication_date", "category", "content_language")
 # Terms a read can understand and still misquote; named in the second read's hint.
 REQUOTABLE_TERMS = {
@@ -360,7 +342,7 @@ def reader_context(state: State, policy: dict, hint: str | None = None) -> dict:
         "current_terms": current,
         "transcript": [
             m | {"text": current_message_text(m["text"])} if m["role"] == "brand" else m
-            for m in state["transcript"]
+            for m in state.get("transcript", [])
         ],
         "hint": hint,
     }
@@ -453,6 +435,7 @@ class TurnGraph:
         self.reader = reader
         self.judge = judge
 
+    @model_node
     async def extract(self, state: State):
         if state.get("scope_request"):
             language = (state.get("previous_deal") or {}).get("reply_language") or "en"
@@ -575,7 +558,9 @@ class TurnGraph:
         )
         return {"reply": f"{intro} Could you share {details}?"}
 
-    async def model_read(self, state, policy, source_text, hint=None):
+    async def model_read(
+        self, state, policy, source_text, hint=None
+    ) -> tuple[ModelReading | None, float, dict]:
         """The model's reading of the latest message, checked by code, or None.
 
         Returns the checked reading, the seconds spent and what the model returned before the
@@ -592,22 +577,23 @@ class TurnGraph:
         if hint and not recover("read", limit=min(remaining, limit)):
             return None, 0.0, {"skipped": "recovery_budget"}
         attempts = getattr(self.reader, "attempts", 1)
-        raw, tries = None, []
+        reader = self.reader
+        tries = []
 
-        def gave_up(error: str) -> tuple:
-            failed = {"error": error, "attempts": len(tries), "tries": tries}
-            return None, perf_counter() - started, failed
+        began = started
 
-        for attempt in range(1, attempts + 1):
-            left = remaining - (perf_counter() - started)
-            if left < 5:
-                return gave_up("TimeoutError")
+        async def read():
+            nonlocal began
             began = perf_counter()
+            left = remaining - (began - started)
+            if left < 5:
+                raise TimeoutError("No time left for a model read")
+            if tries and not recover("read", limit=min(limit, left)):
+                raise TimeoutError("No recovery budget")
             context = reader_context(state, policy, hint)
             try:
                 async with asyncio.timeout(min(limit, left)):
-                    raw = await self.reader(context)
-                break
+                    return await reader(context)
             except RestrictionUnavailable:
                 raise
             except (TimeoutError, httpx.HTTPError, ValueError) as error:
@@ -622,24 +608,20 @@ class TurnGraph:
                     }
                 )
                 logger.warning(
-                    "Model read for %s unavailable (%s, status %s, attempt %s of %s)",
+                    "Model read for %s unavailable (%s, status %s)",
                     state.get("action_id"),
                     type(error).__name__,
                     status,
-                    attempt,
-                    attempts,
                 )
-                wait = retry_wait(error)
-                left = remaining - (perf_counter() - started)
-                if (
-                    attempt == attempts
-                    or wait is None
-                    or wait > left - 5
-                    or not recover("read", wait, limit=min(limit, left - wait))
-                ):
-                    return gave_up(type(error).__name__)
-                if wait:
-                    await asyncio.sleep(wait)
+                raise
+
+        try:
+            raw = await graph_request(read, attempts=attempts, deadline=monotonic() + remaining - 5)
+        except RestrictionUnavailable:
+            raise
+        except (TimeoutError, httpx.HTTPError, ValueError) as error:
+            failed = {"error": type(error).__name__, "attempts": len(tries), "tries": tries}
+            return None, perf_counter() - started, failed
         reading = self.checked_read(state, policy, source_text, raw)
         if reading is not None and (budget := active_budget.get()):
             budget.observe("read", perf_counter() - began)
@@ -775,6 +757,7 @@ class TurnGraph:
         )
         return verdict, perf_counter() - started, None
 
+    @model_node
     async def prepare(self, state: State):
         interpretation = Interpretation.model_validate(state["interpretation"])
         creator = state.get("creator")
@@ -885,7 +868,7 @@ class TurnGraph:
                 )
             )
         trace = state.get("trace") or {}
-        result = {
+        result: State = {
             "negotiation": outcome,
             "policy_fingerprint": policy_key,
             "model_seconds": state.get("model_seconds", 0) + spent,
@@ -905,7 +888,9 @@ class TurnGraph:
                 "round": 0,
             }
             if outcome.get("reply_obligations"):
-                result.update(await self.draft(state | result))
+                draft_state = state.copy()
+                draft_state.update(result)
+                result.update(await self.draft(draft_state))
         return result
 
     async def check_before_asking(
@@ -1077,7 +1062,8 @@ class TurnGraph:
                         judge_trace["replaced"] = True
         return outcome, spent, reading
 
-    async def draft(self, state: State):
+    @model_node
+    async def draft(self, state: State) -> State:
         """The model words the reply in context; a check keeps the code-decided facts."""
         negotiation = state.get("negotiation")
         template = negotiation["reply"] if negotiation else state.get("reply")
@@ -1125,7 +1111,7 @@ class TurnGraph:
                     "draft", elapsed, ok=not failed, error=outcome.rejected[6:] if failed else None
                 )
             )
-        update = {
+        update: State = {
             "draft": {
                 "source": outcome.source,
                 "rejected": outcome.rejected,
@@ -1140,8 +1126,10 @@ class TurnGraph:
             else greet_sender(outcome.reply, brand, language)
         )
         if negotiation:
-            return update | {"negotiation": negotiation | {"reply": reply}}
-        return update | {"reply": reply}
+            update["negotiation"] = negotiation | {"reply": reply}
+        else:
+            update["reply"] = reply
+        return update
 
     def guard(self, state: State):
         """Check the finished turn against the invariants before anything is published."""
@@ -1454,9 +1442,17 @@ async def process_one(store, graph, runtime=None):
     holding reply to the brand, a failed state in the creator's inbox and a logged trace.
     """
     action = await claim_turn(store, runtime)
-    production = bool(runtime and runtime.get("production"))
     if action is None:
         return False
+    token = turn_ids.set((str(action["id"]), str(action.get("conversation_id", "-"))))
+    try:
+        return await process_claimed_turn(store, graph, action, runtime)
+    finally:
+        turn_ids.reset(token)
+
+
+async def process_claimed_turn(store, graph, action, runtime):
+    production = bool(runtime and runtime.get("production"))
     started = perf_counter()
     config = {"configurable": {"thread_id": str(action["id"])}}
     record_phase = getattr(store, "record_phase", None)

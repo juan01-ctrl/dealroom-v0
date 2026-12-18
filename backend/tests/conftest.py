@@ -172,7 +172,8 @@ def approval_chat():
             return subprocess.run(
                 [sys.executable, "-c", WORKER],
                 env=environment,
-                timeout=20,
+                # The worker starts a fresh interpreter and waits for Docker Postgres.
+                timeout=60,
                 capture_output=True,
                 check=False,
             )
@@ -189,6 +190,6 @@ def first_counter_on(monkeypatch):
     """
     from decimal import Decimal
 
-    from app.challenge import negotiation
+    from app.challenge import turn_pricing
 
-    monkeypatch.setattr(negotiation, "FIRST_COUNTER_GAP", Decimal("0.15"))
+    monkeypatch.setattr(turn_pricing, "FIRST_COUNTER_GAP", Decimal("0.15"))

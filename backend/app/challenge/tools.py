@@ -21,6 +21,7 @@ from collections.abc import Awaitable, Callable
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from .model_retry import post_model
 from .models import claude_reasoning, claude_schema
 from .voice import LABELS, PRONOUNS
 
@@ -245,7 +246,8 @@ def model_answerer(
             # Only the last call is held to the schema: with the schema on, Claude answered
             # {"answers": []} at once without reading anything (live check, 2026-12-16).
             output_config = output_config | {"format": {"type": "json_schema", "schema": schema}}
-        response = await client.post(
+        response = await post_model(
+            client,
             "https://api.anthropic.com/v1/messages",
             headers={"x-api-key": api_key, "anthropic-version": "2023-06-01"},
             json={"model": model, "max_tokens": ANSWER_TOKENS, **reasoning, **body}

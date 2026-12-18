@@ -22,6 +22,7 @@ export function NotFound({ kind, detail, backLabel, onBack }: {
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   // Screen-reader and keyboard users land on the explanation, not on a stale control.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Route changes refocus the heading even when it remains mounted.
   useEffect(() => heading.current?.focus(), [kind, detail]);
   const { title, body } = copy[kind];
   return <section className="not-found" aria-labelledby="not-found-title">

@@ -215,7 +215,7 @@ async def write_turn(store, action, record) -> None:
 
 # A worker can run concurrent conversations. The list belongs to one worker pass,
 # including provider calls in child graph tasks, and never enters a checkpoint.
-_attempts = ContextVar("turn_attempts", default=None)
+_attempts: ContextVar[list[dict] | None] = ContextVar("turn_attempts", default=None)
 
 
 @asynccontextmanager
@@ -393,8 +393,8 @@ def observation(action, state, result):
         for row in attempts
     ):
         read = "partial"
-    validation = {field: "dropped" for field in accepted.get("dropped", [])}
-    validation.update({key: "invalid" for key in accepted.get("issues", {})})
+    validation = dict.fromkeys(accepted.get("dropped", []), "dropped")
+    validation.update(dict.fromkeys(accepted.get("issues", {}), "invalid"))
     validation = attempt_summary({"validation": validation})["validation"]
     return {
         "action_id": str(action.get("id") or ""),

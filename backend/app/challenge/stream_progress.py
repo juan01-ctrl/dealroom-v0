@@ -7,7 +7,7 @@ from math import ceil
 
 
 @lru_cache(maxsize=64)
-def samples(model, stage, schema_hash, load_state):
+def samples(model, stage, schema_hash, load_state):  # noqa: ARG001 - arguments partition the LRU cache
     return deque(maxlen=512)
 
 
@@ -87,6 +87,7 @@ class StreamProgress:
         self.state = "separator" if self.stack else "done"
 
     def quoted(self, char):
+        assert self.string is not None
         if char == '"' and not self.escape:
             try:
                 text = json.loads('"' + "".join(self.string) + '"')

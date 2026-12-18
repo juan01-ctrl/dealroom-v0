@@ -1,10 +1,9 @@
 import asyncio
 import importlib.util
 import json
-import os
 from uuid import uuid4
 
-import pytest
+from conftest import isolated_store
 from fastapi.testclient import TestClient
 from psycopg import AsyncConnection
 
@@ -101,18 +100,13 @@ def test_clarification_stream_is_redacted_and_resumable():
         assert "floor" not in str(payloads)
 
 
-@pytest.mark.skipif(
-    not os.environ.get("CHALLENGE_TEST_DATABASE_URL"), reason="Requires isolated PostgreSQL"
-)
 def test_seed_and_chats_survive_restart_and_duplicate_outreach():
     from app.challenge.store import ChatStore
 
-    async def exercise():
-        url = os.environ["CHALLENGE_TEST_DATABASE_URL"]
+    async def exercise(store, url):
         async with await AsyncConnection.connect(url, autocommit=True) as connection:
             database = await (await connection.execute("SELECT current_database()")).fetchone()
             assert database[0] == "challenge_test"
-        store = ChatStore(url)
         await store.migrate()
         assert [row["id"] for row in await store.creators()] == ["lucia", "tomas"]
         async with store.connection() as connection:
@@ -132,4 +126,5 @@ def test_seed_and_chats_survive_restart_and_duplicate_outreach():
         assert [row["role"] for row in snapshot["messages"]] == ["brand", "agent"]
         assert (await restarted.events(first["conversation_id"], 0))[-1]["type"] == "reply.done"
 
-    asyncio.run(exercise())
+    with isolated_store("restart_") as (store, url):
+        asyncio.run(exercise(store, url))

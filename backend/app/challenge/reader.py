@@ -974,7 +974,9 @@ def read_category(reading, category, message, history, allow_history):
     reading.dropped.append("category")
 
 
-def valid_language(read: ReadLanguage, message: str) -> tuple[str | None, FieldIssue | None]:
+def valid_language(
+    read: ReadLanguage, message: str
+) -> tuple[Literal["en", "es"] | None, FieldIssue | None]:
     """The language the quote names. Content in any other than Spanish or English is an issue.
 
     The quote must be the brand's own words and name a language, and those words win over the
@@ -988,7 +990,9 @@ def valid_language(read: ReadLanguage, message: str) -> tuple[str | None, FieldI
     # A typo is repaired toward the language the model read. Only when the quote then names no
     # language at all is it tried against the others: "in portugese" read as English is still
     # Portuguese, and the brand hears why it can't be quoted.
-    named = named_languages(respelled(read.quote, LANGUAGE_NAMES.get(model_code, [])))
+    named = named_languages(
+        respelled(read.quote, LANGUAGE_NAMES.get(model_code, []) if model_code is not None else [])
+    )
     if not named:
         every = sorted({name for names in LANGUAGE_NAMES.values() for name in names})
         named = named_languages(respelled(read.quote, every))
@@ -1154,6 +1158,7 @@ def request_span(
             r"\b(?:my|our|mi|mis|nuestr[oa]s?)\s+$", prefix, re.IGNORECASE
         ):
             continue
+        claim = claim or ""
         grounded = claim and claim in sentence and PROTECTED.search(claim)
         # Prefer the reader's verbatim solicitation, including non-imperative
         # requests. Its relation to the object must survive in the original.

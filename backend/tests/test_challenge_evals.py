@@ -282,3 +282,16 @@ def test_core_usage_and_currency_contracts_match_published_policy():
     assert cad["expect"]["agreement"] is None
     assert "USD" in cad["checks"]["negotiation"]["reply_includes"]
     assert "USD" in result["reply"] and "?" in result["reply"]
+
+
+def test_case_pass_rule_requires_each_case_to_meet_its_own_threshold():
+    from evals.challenge import case_pass_results
+
+    mixed = [{"id": "one", "passed": passed} for passed in (True, False, True)]
+    mixed += [{"id": "two", "passed": passed} for passed in (False, True, False)]
+    result = case_pass_results(mixed, (2, 3))
+    assert result["cases"]["one"]["ok"]
+    assert not result["cases"]["two"]["ok"]
+    assert not result["ok"]
+    assert not case_pass_results(mixed[:2], (1, 3))["ok"]
+    assert case_pass_results(mixed[:3], (2, 3))["ok"]

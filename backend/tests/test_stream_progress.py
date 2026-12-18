@@ -139,7 +139,7 @@ def test_no_nested_retry_or_retry_without_measurements():
     token = turn_budget.active_budget.set(budget)
     try:
         assert not turn_budget.recover("terms")
-        for i in range(20):
+        for _ in range(20):
             budget.observe("terms", 1)
         assert turn_budget.recover("terms")
         assert not turn_budget.recover("terms")
