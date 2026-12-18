@@ -390,7 +390,7 @@ def test_published_alternative_is_bound_to_package_not_budget(creator, fmt, budg
     )
     policy = PROFILES[creator]
     prior = scope_alternative(terms, policy, 1, Decimal(budget))
-    raised = Decimal(budget + 35)
+    raised = Decimal(policy["rates"][fmt][0])
     fresh = scope_alternative(terms, policy, 2, raised)
     assert prior["total"] != fresh["total"]
     assert scope_alternative(terms, policy, 2, raised, previous=prior) == prior

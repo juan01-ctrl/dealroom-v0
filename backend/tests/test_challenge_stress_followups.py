@@ -209,10 +209,10 @@ def test_two_token_raises_do_not_unlock_the_final_concession():
     sheet = decide(BASE + " Budget USD 800.")["sheet"]
     for message in ("We can do USD 820.", "OK, USD 840."):
         sheet = decide(message, previous=sheet)["sheet"]
-    assert sheet["quote"]["total"] == "1125.00"
-    # A number near the floor is countered at the deepest share or above, never at the floor.
+    assert sheet["quote"]["total"] == "1200.00"
+    # An infeasible bid never unlocks a lower price.
     near = decide("We can do USD 940.", previous=sheet)["sheet"]
-    assert near["quote"]["total"] == "1100.00"
+    assert near["quote"]["total"] == "1200.00"
 
 
 def test_fine_with_an_exact_price_closes_only_the_displayed_offer():

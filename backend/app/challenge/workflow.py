@@ -21,7 +21,7 @@ from .approval_policy import (
 )
 from .coherence import READING_ISSUES, Verdict
 from .contract import act_keys, check_reading, contract_context, grammar_acts
-from .drafting import VERIFIED_ACTS, DraftResult, draft_reply, draft_request, money_values
+from .drafting import VERIFIED_ACTS, DraftResult, amount_digits, draft_reply, draft_request, money_values
 from .grammar.categories import CategoryCode, CategoryHint, categories_in
 from .grammar.common import current_message_text, first_match
 from .grammar.intent import SPAM
@@ -371,7 +371,29 @@ def turn_situation(negotiation: dict | None, previous: dict | None, brand: str) 
     }
     before = (previous.get("quote") or {}).get("total")
     named = (sheet.get("terms") or {}).get("brand_amount")
+    basis = {}
+    if (
+        now
+        and sheet.get("status") == "quoted"
+        and negotiation.get("candidate") is None
+        and not negotiation.get("accept")
+    ):
+        scope = quote.get("offer_terms") or {}
+        if scope.get("exclusivity_days"):
+            basis["exclusivity"] = "category"
+        if (
+            scope.get("paid_usage_days")
+            and scope.get("usage_channel") == "direct"
+            and "usage_channel" in (sheet.get("defaults") or [])
+        ):
+            basis["ad_account"] = "brand"
     return {
+        **(
+            {"answer_targets": negotiation["answer_targets"]}
+            if negotiation.get("answer_targets")
+            else {}
+        ),
+        **({"pricing_basis": basis} if basis else {}),
         **({"creator_review_pending": True} if sheet.get("status") == "awaiting_review" else {}),
         **(
             {"protected_request": negotiation["protected_request"]}
@@ -413,7 +435,7 @@ def turn_situation(negotiation: dict | None, previous: dict | None, brand: str) 
             if negotiation.get("reply_obligations")
             else {}
         ),
-        "brand_amount": named if named and str(int(float(named))) in money_values(brand) else None,
+        "brand_amount": named if named and amount_digits(str(named)) in money_values(brand) else None,
         "brand_best_before": previous.get("highest_brand_amount"),
         "package_changed": bool(previous.get("terms"))
         and (sheet.get("terms") or {}).get("deliverables")

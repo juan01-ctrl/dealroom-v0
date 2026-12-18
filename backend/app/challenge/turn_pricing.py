@@ -565,7 +565,7 @@ def next_ask(
 
     - An offer at or above our ask is taken as is, up to the rate card.
     - An offer within 2.5% of the rate card of our ask (and at or above the floor) is taken.
-    - An offer under half the floor moves nothing.
+    - An infeasible bid cannot buy a concession on the same scope.
     - A last offer ("final offer", "take it or leave it") at or above the floor is countered
       once, halfway; repeated, it is taken. Below the floor it is answered with our price.
     - We move only when the brand moves: an offer that is not at least 2.5% of the rate card
@@ -580,9 +580,9 @@ def next_ask(
     close = list_total * CLOSE_ENOUGH
     if offer >= floor_total and ask - offer <= close:
         return offer
-    if offer < floor_total * LOWBALL_SHARE:
+    if offer < floor_total:
         return ask
-    if firm and offer >= floor_total:
+    if firm:
         if countered:
             # "1000 is our maximum, that is final" after a budget of 1000: a deal the floors
             # allow, not a number that did not move.
@@ -593,8 +593,6 @@ def next_ask(
     if anchor is not None and offer - anchor < close:
         return ask
     target = max(offer, lowest)
-    if firm:
-        return min(ask, target)
     span = list_total - floor_total
     if span > 0 and (list_total - ask) / span < HALFWAY:
         target = ask - (ask - target) / 2
@@ -1263,14 +1261,13 @@ def cheaper_options(terms: Terms, policy: dict, limit: int = 2) -> list[dict]:
     return options[:limit]
 
 
-def alternative_stage(pricing: "Pricing", quote: dict, offered: Terms, policy: dict) -> int:
+def alternative_stage(pricing: "Pricing") -> int:
     """The concession stage the smaller package is priced at.
 
-    It carries only a discount the full package shows: "can you do better?" with no new number
+    A trade in scope can make a smaller package affordable: "can you do better?" with no new number
     holds the price, so it never cheapens the alternative either (live test, USD 1,200 to 1,135).
     """
-    discounted = Decimal(quote["total"]) < Decimal(compute_quote(offered, policy, 0)["total"])
-    if not discounted or pricing.first_counter:
+    if pricing.first_counter:
         return 0
     # The step a push on the full package earned is not a discount on the smaller one.
     return max(0, pricing.stage - int(pricing.pushed))
@@ -1340,7 +1337,12 @@ def scope_alternative(
                     codes = {line.code for line in kept}
                     scoped = [code for code in scope.usage_deliverables if code in codes]
                     scope = scope.model_copy(update={"usage_deliverables": scoped or None})
-                quote = round_offer(compute_quote(scope, policy, stage), scope, policy)
+                # A scope reduction is a new offer. Stop at the first affordable
+                # authorized price instead of copying a larger package's discount.
+                for step in range(stage + 1):
+                    quote = round_offer(compute_quote(scope, policy, step), scope, policy)
+                    if Decimal(quote["total"]) + premium <= budget:
+                        break
                 # A concession on the full package does not renegotiate an existing
                 # alternative. Reproduce its price under today's policy before ranking.
                 if previous and package(previous.get("offer_terms")) == package(

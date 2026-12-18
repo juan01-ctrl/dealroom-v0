@@ -27,14 +27,14 @@ def test_a_second_lower_budget_is_answered_briefly_and_keeps_the_numbers():
     (first, second), sheet = replies(
         "I only have $1400 on my budget.", "Sorry, I made a mistake, my max budget is 1300"
     )
-    assert "Special price for 2 YouTube Shorts" in first
+    assert "USD 2,520" in first
     assert "420k YouTube followers" in first
     assert second != first.replace("1,400", "1,300")
-    assert "The special price stays at USD 2,375 for this scope." in second
+    assert "Tomás's rate of USD 2,520 for this scope." in second
     assert "USD 1,300 is still below Tomás's rate" in second
-    assert "USD 1,190" in second
+    assert "USD 1,260" in second
     assert "followers" not in second and "Special price for" not in second
-    assert sheet["quote"]["total"] == "2375.00"
+    assert sheet["quote"]["total"] == "2520.00"
 
 
 def test_a_changed_package_gets_the_full_offer_again():

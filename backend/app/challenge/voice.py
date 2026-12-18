@@ -1274,7 +1274,12 @@ class Voice:
     def term_request(self, field, days, standard):
         if field == "payment_days":
             line = self.pick(
-                f"You requested payment in {days} days.", f"Tomo nota del pedido de pago a {days} días."
+                f"The requested payment period is {days} days."
+                if standard
+                else f"We can quote with payment in {days} days.",
+                f"El plazo de pago solicitado es de {days} días."
+                if standard
+                else f"Podemos cotizar con pago a {days} días.",
             )
             if standard:
                 line += " " + self.pick(
@@ -1473,8 +1478,8 @@ class Voice:
             else ", ".join(names[:-1]) + self.pick(" and ", " y ") + names[-1]
         )
         return self.pick(
-            f" The terms that need {self.name}'s OK: {listed}.",
-            f" Lo que necesita su OK: {listed}.",
+            f" I’ll check {listed} with {self.name} and get back to you.",
+            f" Voy a consultar {listed} con {self.name} y les aviso.",
         )
 
     def hold_again(self) -> str:
@@ -1918,7 +1923,7 @@ class Voice:
             f"Just to be sure we close the right one: you mean {option}, within your "
             f'{self.usd(budget)} budget? If so, reply "deal" and I\'ll lock it in. If you meant the '
             f"{self.package(terms.deliverables)} at {self.usd(total)}, tell me.",
-            f"Para cerrar la correcta: ¿se refieren a {option}, dentro de su presupuesto de "
+            f"¿Se refieren a {option}, dentro de su presupuesto de "
             f'{self.usd(budget)}? Si es así, respondan "trato hecho" y la dejo cerrada. Si se '
             f"referían a {self.package(terms.deliverables)} por {self.usd(total)}, díganme.",
         )
@@ -1933,7 +1938,7 @@ class Voice:
             f"Just to be sure we close the right one: the offer on the table is {detail}, for "
             f"{self.usd(total)}. If that's the one, reply \"deal\" and I'll lock it in; if you meant "
             "something different, tell me what to change.",
-            f"Para cerrar la correcta: la oferta vigente es {detail}, por {self.usd(total)}. Si es esa, "
+            f"La propuesta vigente es {detail}, por {self.usd(total)}. Si es esa, "
             'respondan "trato hecho" y la dejo cerrada; si se referían a otra cosa, díganme qué cambiar.',
         )
 

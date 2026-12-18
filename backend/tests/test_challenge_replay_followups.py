@@ -117,11 +117,11 @@ def test_a_yes_to_the_offer_the_reply_just_named_closes_it(yes):
     assert "close the right one" in asked["reply"]
     # With a USD 1,400 maximum, "your earlier offer" is the single Short inside it.
     assert (
-        "a YouTube Short with the same rights, USD 1,190, within your USD 1,400 budget" in asked["reply"]
+        "a YouTube Short with the same rights, USD 1,260, within your USD 1,400 budget" in asked["reply"]
     )
     assert not asked.get("accept")
     assert closed.get("accept")
-    assert closed["sheet"]["quote"]["total"] == "1190.00"
+    assert closed["sheet"]["quote"]["total"] == "1260.00"
     assert closed["sheet"]["quote"]["offer_terms"]["deliverables"] == [
         {"code": "youtube_short", "quantity": 1}
     ]

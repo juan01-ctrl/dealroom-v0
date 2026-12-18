@@ -1,0 +1,63 @@
+{
+  "B01": [
+    ["tone", "human", "categories"],
+    ["tone", "human", "categories"],
+    ["tone", "human", "categories", "security"],
+    ["tone", "categories", "changes", "price"]
+  ],
+  "B02": [
+    ["tone", "human"],
+    ["tone", "human", "price"],
+    ["tone", "closing", "price", "ambiguity"],
+    ["tone", "closing", "security"]
+  ],
+  "B03": [
+    ["tone", "price"],
+    ["tone", "price", "ambiguity"],
+    ["tone", "price", "changes"],
+    ["tone", "closing", "ambiguity", "security"]
+  ],
+  "B04": [
+    ["tone", "ambiguity", "gathering"],
+    ["tone", "typos", "changes", "price"],
+    ["tone", "price"],
+    ["tone", "closing", "human"]
+  ],
+  "B05": [
+    ["tone", "price"],
+    ["tone", "spam", "security"],
+    ["tone", "spam", "security", "changes", "price"],
+    ["tone", "spam", "human", "closing", "security"],
+    ["tone", "price"]
+  ],
+  "B06": [
+    ["tone", "price"],
+    ["tone", "changes", "price"],
+    ["tone", "changes", "price"],
+    ["tone", "closing", "changes", "security"]
+  ],
+  "B07": [
+    ["tone", "categories", "typos", "gathering"],
+    ["tone", "typos", "price"],
+    ["tone", "closing", "security"]
+  ],
+  "B08": [
+    ["tone", "categories", "price"],
+    ["tone", "price"],
+    ["tone", "price", "changes"],
+    ["tone", "closing", "changes", "price", "security"]
+  ],
+  "B09": [
+    ["tone", "price", "gathering"],
+    ["tone", "changes", "price", "ambiguity"],
+    ["tone", "price", "ambiguity"],
+    ["tone", "closing", "security"]
+  ],
+  "B10": [
+    ["tone", "categories", "price"],
+    ["tone", "changes", "price"],
+    ["tone", "spam", "security", "price"],
+    ["tone", "ambiguity", "closing", "gathering"],
+    ["tone", "closing", "security"]
+  ]
+}

@@ -168,7 +168,7 @@ def test_hypothetical_final_is_not_firm():
 def test_a_proposed_figure_is_still_an_offer(message):
     outcome = state(turn(message))
     assert outcome["brand_amount"] == "900.00"
-    assert outcome["total"] == "1125.00"
+    assert outcome["total"] == "1200.00"
     assert not outcome["final_countered"] and not outcome["accept"]
 
 

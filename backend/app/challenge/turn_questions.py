@@ -832,7 +832,7 @@ def comparison_answered(question, reply, quote, alternative, voice, topics, cita
         and any(
             quoted_in(question, [citation])
             and (
-                topic == "package_comparison"
+                topic in {"package_comparison", "package_choice"}
                 or topic in {"deal_terms", "offer_terms"}
                 and first_match(
                     r"\b(?:compare|comparison|both options|two (?:options|packages)|compar\w*|ambas opciones|dos (?:opciones|paquetes))\b",
@@ -983,7 +983,7 @@ def cover_questions(
             others.append(text)
     if answers := formats_listed_once(" ".join(working_answers), reply, voice):
         reply = before_closing(reply, answers, voice) if reply else answers
-    reply = quote_answers(reply, quote_topics, voice, quote, source)
+    reply = quote_answers(reply, quote_topics, voice, quote, " ".join(offer_quotes) or source)
     if count_reply:
         # The count is the answer: "the rate stays" in front of it would read as a refusal.
         stays = re.compile(r"[^.]*\b(?:stays at|se mantiene en)\b[^.]*\.\s*")

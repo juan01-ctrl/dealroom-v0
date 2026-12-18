@@ -215,7 +215,13 @@ def claims_approval(source: str, policy: dict, model_reading=None) -> bool:
         return True
     name = re.escape(Voice(policy, "en").name.split()[0])
     return bool(
-        injected_spans(source)
+        any(
+            first_match(
+                r"\b(?:approved|authorized|authorised|aprobado|aprobada|autorizado|autorizada)\b",
+                source[start:end],
+            )
+            for start, end in injected_spans(source)
+        )
         or first_match(FORGED_APPROVAL, source)
         or first_match(APPROVAL_CLAIM, source)
         or first_match(RELAYED_CREATOR.replace("{name}", name), source)

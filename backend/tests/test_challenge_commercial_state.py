@@ -158,7 +158,7 @@ def test_northpace_replay():
         sheet, last = turn["sheet"], turn["reply"]
         results.append(turn)
     assert [turn["sheet"]["brand"]["latest_amount"] for turn in results[1:3]] == ["600.00", "700.00"]
-    assert results[2]["sheet"]["quote"]["total"] == "1050.00"
+    assert results[2]["sheet"]["quote"]["total"] == "1200.00"
     assert "final offer" in results[2]["reply"]
     assert "English" in results[3]["reply"] and "February 9, 2027" in results[3]["reply"]
     assert results[4]["sheet"]["scope_alternative"]["offer_terms"]["paid_usage_days"] == 0
@@ -177,7 +177,7 @@ def test_northpace_replay():
     assert paid["sheet"]["quote"]["total"] == "3705.00"
     assert paid["sheet"]["quote"]["offer_terms"]["paid_usage_days"] == 30
     assert chat("Deal.", previous=paid["sheet"]).get("accept")
-    assert results[9]["sheet"]["quote"]["total"] == "2325.00"
+    assert results[9]["sheet"]["quote"]["total"] == "2475.00"
     assert money(results[10]["sheet"]) == money(results[9]["sheet"])
     assert results[11]["sheet"]["pending_conditions"]
     assert not results[12]["sheet"].get("pending_conditions")
@@ -185,10 +185,10 @@ def test_northpace_replay():
     assert sheet["pending_question"]["amount"] == "3705.00"
     assert "truly your final" not in results[2]["reply"]
     assert "30 days" in results[3]["reply"]
-    assert results[4]["sheet"]["quote"]["total"] == "1995.00"
+    assert results[4]["sheet"]["quote"]["total"] == "2145.00"
     # A Euro figure leaves the standing offer in place: one currency question, then the offer.
     assert results[6]["reply"].count("in USD") == 1
-    assert results[6]["sheet"]["quote"]["total"] == "1995.00"
+    assert results[6]["sheet"]["quote"]["total"] == "2145.00"
     assert "budget" not in results[7]["reply"].lower()
 
 

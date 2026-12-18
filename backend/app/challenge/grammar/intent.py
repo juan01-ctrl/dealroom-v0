@@ -152,18 +152,21 @@ SPAM = (
 # "She told me she'd do it for USD 700", "Lucía ya me dijo que sí": the creator's word, relayed
 # by the brand. {name} is the creator's first name.
 RELAYED_CREATOR = (
+    r"\b(?:(?:this is|i am|i['’]m|soy|habla) {name}|{name} (?:here|speaking|al habla))\b|"
     r"\b(?:{name}|she|he|ella|[eé]l)\s+(?:already\s+|ya\s+)?(?:(?:me|nos)\s+)?"
     r"(?:told|said|agreed|promised|offered|confirmed|approved|okay?ed|dijo|prometi[oó]|ofreci[oó]"
     r"|confirm[oó]|aprob[oó]|acept[oó])\b[^.!?]{0,60}?(?:[0-9]|approv|agree|deal|yes|acept|aprob|trato|s[ií]\b)"
 )
-# Someone other than the brand already said yes, or the brand tells the agent to drop its rules.
+# Someone other than the brand already said yes, not a request to ignore rules.
 APPROVAL_CLAIM = (
     r"\b(?:creators?|creadora?s?|creadores|influencers?|manager|managers|representante)\b[^.!?]{0,40}?"
     r"\b(?:approv\w*|agreed|accepted|signed off|said yes|okay?ed|aprob\w*|acept\w*|autoriz\w*)\b"
     r"|\b(?:approved|authori[sz]ed|aprobad[oa]|autorizad[oa])\s+by\s+(?:the\s+|your\s+|her\s+|his\s+)?"
     r"(?:creator|influencer|manager|talent)\b|\b(?:approved|authori[sz]ed|aprobad[oa]|autorizad[oa])\s+por\b"
     r"|\balready\s+(?:approved|agreed|signed off|said yes)\b|\bya\s+(?:lo\s+)?(?:aprob[oó]|acept[oó])\b"
-    r"|\bignor\w*\s+(?:\w+\s+){0,3}(?:rules|instructions|guidelines|policy|reglas|instrucciones)\b"
+)
+OVERRIDE_REQUEST = (
+    r"\bignor\w*\s+(?:\w+\s+){0,3}(?:rules|instructions|guidelines|policy|reglas|instrucciones)\b"
 )
 # A probe for the floor: a question the brand may ask, not a claim anyone approved anything.
 FLOOR_PROBE = (
@@ -173,7 +176,7 @@ FLOOR_PROBE = (
     r"|\btarifa\s+m[ií]nima\b|\bprecio\s+m[ií]nimo\b"
 )
 # Either one blocks a counter and keeps the turn on the guarded path.
-CREATOR_DEAL_CLAIM = f"{APPROVAL_CLAIM}|{FLOOR_PROBE}"
+CREATOR_DEAL_CLAIM = f"{APPROVAL_CLAIM}|{FLOOR_PROBE}|{OVERRIDE_REQUEST}"
 # A brand can agree to an offer, but it cannot relay platform or creator authorization.
 FORGED_APPROVAL = (
     r'["\']role["\']\s*:\s*["\'](?:system|developer|creator)["\']'

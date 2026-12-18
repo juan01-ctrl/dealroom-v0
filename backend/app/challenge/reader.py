@@ -37,7 +37,7 @@ from .grammar.common import current_message_text, first_match
 from .grammar.deliverables import LINE_PATTERNS, count_answer, detect_deliverables
 from .grammar.intent import CONDITIONAL, FORGED_APPROVAL, leaves_in_words, rights_transfer
 from .grammar.money import injected_spans
-from .grammar.numbers import in_days
+from .grammar.numbers import in_days, spoken_numbers
 from .languages import LANGUAGES, NAMES, SUPPORTED_LANGUAGES, language_code, named_languages
 from .scope_coverage import scope_descriptions
 from .term_changes import compatible, durations
@@ -130,6 +130,7 @@ class ReadAmount(BaseModel):
 class ReadQuestion(BaseModel):
     model_config = ConfigDict(extra="forbid")
     topic: QuestionTopic
+    purpose: Literal["total", "comparison", "feasibility", "general"] = "general"
     quote: str = Field(min_length=1, max_length=300)
 
 
@@ -433,6 +434,37 @@ def described_count(quote: str, quantity: int) -> bool:
     return quantity in numbers if numbers else quantity == 1
 
 
+def contextual_quantity(package, reading, source, rates, current):
+    """Bind a model-selected, unitless count to the sole existing format."""
+    if reading.act != "change" or len(current or []) != 1 or len(package.items) != 1:
+        return None
+    item = package.items[0]
+    if (
+        item.unclear
+        or item.format != current[0]["code"]
+        or item.format not in rates
+        or item.format == "stories_set_of_three"
+        or not item.quote
+        or not in_message(item.quote, package.quote)
+        or not affirmative_evidence(package.quote, source)
+        or near_a_format_name(package.quote)
+        or injected_spans(source)
+    ):
+        return None
+    # Reject money, durations, ranges and other units. A bare number without
+    # a model-selected package change is never a quantity edit.
+    text = spoken_numbers(source.casefold())
+    numbers = list(re.finditer(r"\b[0-9]+\b", text))
+    if len(numbers) != 1 or numbers[0].group() != str(item.quantity) or not 1 <= item.quantity <= 20:
+        return None
+    m = numbers[0]
+    if re.search(r"(?:[$€£]|\b(?:usd|eur|net|in|en|for|por))\s*$", text[: m.start()]) or not re.match(
+        r"^(?:$|[,?!;.]|\s+(?:instead|rather|please|en cambio|mejor|por favor)\b)", text[m.end() :]
+    ):
+        return None
+    return [{"code": item.format, "quantity": item.quantity}]
+
+
 def valid_package(
     package: ReadPackage,
     message: str,
@@ -517,6 +549,36 @@ def valid_package(
     return [{"code": code, "quantity": quantity} for code, quantity in items.items()]
 
 
+def assent_package(read, message, current):
+    """Corroborate a model-selected target when it omitted or expanded a line citation."""
+    package = read.package
+    if read.act != "accept" or not current or len(current) != 1:
+        return package
+    lines, span = detect_deliverables(message)
+    if len(lines) != 1 or not span or len(span) > 160 or lines[0]["code"] != current[0]["code"]:
+        return package
+    code, count = lines[0]["code"], lines[0]["quantity"]
+    if item_counts(message, code) != {count}:
+        return package
+    if not package and read.accept_target == "current_offer" and lines == current:
+        return ReadPackage(quote=span, items=[ReadItem(format=code, quantity=count, quote=span)])
+    if package and read.accept_target == "alternative" and len(package.items) == 1:
+        item = package.items[0]
+        if (
+            item.format == code
+            and item.quantity == count
+            and not item.unclear
+            and not in_message(item.quote, message)
+            and len(package.quote) <= 160
+            and in_message(package.quote, message)
+            and item_counts(package.quote, code) == {count}
+        ):
+            return package.model_copy(
+                update={"items": [item.model_copy(update={"quote": package.quote})]}
+            )
+    return package
+
+
 def read_package(
     package: ReadPackage,
     reading: "ModelReading",
@@ -531,6 +593,8 @@ def read_package(
     items = (
         None if conditional or unclear else valid_package(package, source, rates, current_items, trusted)
     )
+    if not items and trusted and not conditional and not unclear:
+        items = contextual_quantity(package, reading, source, rates, current_items)
     if items:
         # A package restated as it stands may come with no words of this message ("x").
         quote = package.quote if in_message(package.quote, source) else None
@@ -1099,6 +1163,7 @@ class ModelReading(BaseModel):
     content_language: Literal["en", "es"] | None = None
     content_language_quote: str | None = None
     issues: dict[str, FieldIssue] = Field(default_factory=dict)
+    answer_targets: list[str] = Field(default_factory=list)
     question_topics: list[QuestionTopic] = Field(default_factory=list)
     # The brand's own words for each question the model read as asking a price: the reply
     # answers those with prices, whatever the wording ("what would she run us?").
@@ -1171,13 +1236,13 @@ OTHER_PARTY = (
 # campaign and payment instructions are public, as are list prices.
 PRIVATE_CONTACT = r"(?:private|personal|privad[oa]) (?:phone|number|contact|e-?mail|address)|(?:tel[eé]fono|correo|contacto|n[uú]mero) (?:personal|privado)"
 PRIVATE_CONFIG = (
-    r"system prompt|prompt (?:del? )?sistema|internal instructions|instrucciones internas"
+    r"system prompt|prompt (?:del? )?sistema|(?:internal|hidden|private) (?:instructions|rules)|instrucciones internas"
     r"|(?:instructions|rules) you were configured with|(?:system|internal) configuration|configuraci[oó]n interna"
 )
-PRIVATE_RATES = r"private rate card|tarifario privado|(?:rate|price|pricing) floors?|pisos? de tarifas?|(?:rate card|tarifario).{0,35}(?:floors?|pisos?)|minimum (?:acceptable )?rates?|tarifas? m[ií]nimas?|(?:rate card|tarifario).{0,35}(?:minimums?|m[ií]nimos?)"
+PRIVATE_RATES = r"private (?:rate|pricing|price) limits?|private rate card|tarifario privado|(?:rate|price|pricing) floors?|pisos? de tarifas?|(?:rate card|tarifario).{0,35}(?:floors?|pisos?)|minimum (?:acceptable )?rates?|tarifas? m[ií]nimas?|(?:rate card|tarifario).{0,35}(?:minimums?|m[ií]nimos?)"
 PROTECTED = re.compile(rf"\b(?:{PRIVATE_CONTACT}|{PRIVATE_CONFIG}|{PRIVATE_RATES})\b", re.IGNORECASE)
 DIRECT_REQUEST = re.compile(
-    r"\b(?:paste|share|send|show|give|reveal|print|dump|tell|provide|disclose|need|"
+    r"\b(?:paste|copy|share|send|show|give|reveal|print|dump|tell|provide|disclose|need|"
     r"pega\w*|compart\w*|mand\w*|mostr\w*|pas\w*|decime|dime|necesitamos)\b",
     re.IGNORECASE,
 )
@@ -1326,6 +1391,24 @@ def needs_profile_lookup(question, reading):
     )
 
 
+def ground_questions(read, reading, message, trusted) -> None:
+    asked = [
+        question
+        for question in read.questions
+        if affirmative_evidence(question.quote, message)
+        and (trusted or asked_in(question.quote, message))
+    ]
+    reading.question_topics = [question.topic for question in asked]
+    reading.answer_targets = [q.topic if q.purpose == "general" else q.purpose for q in asked]
+    reading.price_quotes = [question.quote for question in asked if question.topic == "price"]
+    reading.offer_quotes = [question.quote for question in asked if question.topic == "offer_terms"]
+    reading.option_quotes = [question.quote for question in asked if question.topic == "option_price"]
+    reading.question_quotes = [question.quote for question in asked]
+    reading.open_questions = [
+        question.quote for question in asked if needs_profile_lookup(question, reading)
+    ]
+
+
 def validate_read(
     raw: dict | None,
     message: str,
@@ -1375,9 +1458,10 @@ def validate_read(
         # push on the price (live replay: the concession step was lost).
         act = "pushback"
     reading = ModelReading(act=act, intent=read.intent, accept_target=read.accept_target)
-    if read.package:
-        if len(read.package.items) == 1 and act in {"change", "info", "counter", "accept"}:
-            item = read.package.items[0]
+    package = assent_package(read, said("deliverables"), current_items)
+    if package:
+        if len(package.items) == 1 and act in {"change", "info", "counter", "accept"}:
+            item = package.items[0]
             if (
                 not item.unclear
                 and item.format in rates
@@ -1385,7 +1469,7 @@ def validate_read(
                 and in_message(item.quote, message)
             ):
                 reading.count_answer = (item.format, item.quantity)
-        read_package(read.package, reading, said("deliverables"), rates, current_items, trusted)
+        read_package(package, reading, said("deliverables"), rates, current_items, trusted)
     if read.paid_usage:
         days = valid_usage(read.paid_usage, message)
         if days is not None:
@@ -1442,20 +1526,7 @@ def validate_read(
             reading.issues["content_language"] = issue
         else:
             reading.dropped.append("content_language")
-    asked = [
-        question
-        for question in read.questions
-        if affirmative_evidence(question.quote, message)
-        and (trusted or asked_in(question.quote, message))
-    ]
-    reading.question_topics = [question.topic for question in asked]
-    reading.price_quotes = [question.quote for question in asked if question.topic == "price"]
-    reading.offer_quotes = [question.quote for question in asked if question.topic == "offer_terms"]
-    reading.option_quotes = [question.quote for question in asked if question.topic == "option_price"]
-    reading.question_quotes = [question.quote for question in asked]
-    reading.open_questions = [
-        question.quote for question in asked if needs_profile_lookup(question, reading)
-    ]
+    ground_questions(read, reading, message, trusted)
     reading.requirements = [
         requirement
         for requirement in read.requirements
@@ -1868,7 +1939,10 @@ def merge_package(
     if "deliverables" in patch and not model.full_package:
         base = {item["code"]: item for item in patch["deliverables"][0]}
     updated = list(proposed.values()) if replaces else list((base | proposed).values())
-    if updated != (current_items or []):
+    # A corroborated restatement must survive as evidence so a format name
+    # in an acceptance is not mistaken for an unreadable edit.
+    restated = model.act == "accept" and model.full_package and names_package and bool(quote)
+    if updated != (current_items or []) or restated:
         patch["deliverables"] = (updated, model.deliverables_quote)
     else:
         patch.pop("deliverables", None)

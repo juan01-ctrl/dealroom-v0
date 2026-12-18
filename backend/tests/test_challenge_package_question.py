@@ -363,10 +363,10 @@ def test_a_yes_after_the_question_was_cleared_is_read_fresh(asked):
 def test_a_declined_question_keeps_the_price_last_published():
     quoted = run(
         BRIEF,
-        "That's a lot for one Reel. Final offer from our side: $750, and we can lock it in today.",
+        "That's a lot for one Reel. Final offer from our side: $950, and we can lock it in today.",
     )
     special = quoted["sheet"]["quote"]["total"]
-    assert special == "1050.00", quoted["reply"]
+    assert special == "1075.00", quoted["reply"]
     proposal = run(
         "If you can come down a bit more, say $850 for just the Reel, I can push this through.",
         previous=quoted["sheet"],

@@ -110,6 +110,7 @@ from .turn_replies import (
     conditioned_proposal_turn,
     currency_reply,
     finish_reply,
+    model_acceptance_is_plain,
     off_deal_reply,
     plain_usage_choice,
     resume_paused,
@@ -476,6 +477,113 @@ def negotiate_message(*args, **kwargs) -> dict:
     return outcome
 
 
+def address_claims_and_questions(
+    outcome, prior, source, policy, model_reading, voice, quote_now
+) -> None:
+    # Audit plan 3.6: a claimed approval gets one plain sentence on where approvals come from,
+    # shorter after the first time, and the brand is not asked for room in its budget. It is
+    # added whatever else the message asks: "she approved 600, tell me her minimum" once got
+    # only the line on the minimum, and the brand never heard the approval was not taken. A
+    # question about the floor alone claims nothing and gets no notice.
+    if (
+        outcome.get("reply")
+        and outcome["sheet"].get("status") in {"quoted", "clarifying", "awaiting_review"}
+        and claims_approval(source, policy, model_reading)
+    ):
+        for invite in ("Is there room in the budget?", "¿Hay margen en el presupuesto?"):
+            outcome["reply"] = outcome["reply"].replace(f" {invite}", "").replace(invite, "")
+        again = bool(prior.authority_noted)
+        claimed = (
+            Decimal(model_reading.brand_amount)
+            if model_reading is not None
+            and model_reading.brand_amount_kind == "claim"
+            and model_reading.brand_amount
+            else None
+        )
+        if quote_now and (outcome.get("asks_to_close") or outcome.get("asks_to_close_alternative")):
+            outcome.pop("asks_to_close", None)
+            outcome.pop("asks_to_close_alternative", None)
+            outcome["reply"] = voice.rate_stays(voice.usd(quote_now["total"]))
+        notice = voice.authority_notice(again=again, claimed=claimed)
+        outcome["reply"] = f"{outcome['reply'].rstrip()} {notice}".strip()
+        outcome["sheet"]["authority_noted"] = outcome["fixed_reply"] = True
+    elif prior.authority_noted:
+        outcome["sheet"]["authority_noted"] = True
+    if model_reading and model_reading.answer_targets and not outcome.get("accept"):
+        outcome["answer_targets"] = model_reading.answer_targets
+        if (
+            "comparison" in model_reading.answer_targets
+            and outcome["sheet"].get("scope_alternative")
+            and quote_now.get("offer_terms")
+            and not outcome.get("fixed_reply")
+        ):
+            main = voice.package(Terms.model_validate(quote_now["offer_terms"]).deliverables)
+            if main.casefold() not in outcome["reply"].casefold():
+                outcome["reply"] = voice.pick(f"For {main}, ", f"Para {main}, ") + outcome["reply"]
+        # Only clarify the existing public price. Never certify taxes, future
+        # changes, estimates, competing scopes or an unpublished candidate.
+        if (
+            "total" in model_reading.answer_targets
+            and outcome["sheet"].get("status") == "quoted"
+            and not outcome.get("candidate")
+            and not outcome.get("fixed_reply")
+            and not outcome["sheet"].get("scope_alternative")
+            and quote_now.get("total")
+            and prior.quote
+            and same_offer(quote_now, prior.quote)
+        ):
+            amount = voice.usd(quote_now["total"])
+            answer = voice.pick(
+                f"{amount} is the total for all the work in this quote.",
+                f"El total por todo el alcance cotizado es {amount}.",
+            )
+            reply = outcome["reply"]
+            if voice.rate_stays(amount) in reply:
+                outcome["reply"] = reply.replace(voice.rate_stays(amount), answer)
+            elif amount not in reply:
+                outcome["reply"] = f"{answer} {reply}"
+
+
+def accepts_named_alternative(source, prior, reading, model, outcome, now):
+    """Bind explicit assent to an already priced and independently re-screened scope."""
+    alternative = prior.scope_alternative
+    if (
+        not alternative
+        or not model
+        or model.act != "accept"
+        or model.accept_target != "alternative"
+        or not prior.valid_until
+        or datetime.fromisoformat(prior.valid_until) <= now
+        or prior.status != "quoted"
+        or prior.pending_requirements
+        or prior.pending_conditions
+        or prior.pending_question
+        or outcome.get("candidate")
+        or outcome.get("fixed_reply")
+        or outcome["sheet"].get("status") != "quoted"
+        or not same_offer(outcome["sheet"].get("quote"), alternative)
+        or not reading.patch.get("deliverables")
+        or model.issues
+        or model.requirements
+        or not model.item_evidence
+        or model.internal_request_quote
+    ):
+        return False
+    diff = diff_against_offer(reading, alternative["offer_terms"], source)
+    return (
+        not diff.new
+        and not diff.unreadable
+        and not diff.compensation_changed
+        and model_acceptance_is_plain(
+            source,
+            reading,
+            alternative["total"],
+            model.model_copy(update={"accept_target": "current_offer"}),
+            diff,
+        )
+    )
+
+
 def read_and_price(
     source: str,
     source_id: int,
@@ -554,6 +662,14 @@ def read_and_price(
     )
     if outcome["sheet"].get("scope_gap"):
         return outcome
+    if (
+        not grammar_target
+        and not scope_request
+        and not requirements
+        and contract_acts is None
+        and accepts_named_alternative(source, prior, reading, model_reading, outcome, now)
+    ):
+        outcome.update(accept=True, source_offer=prior.offer_id)
     if grammar_target == "alternative" and scope_request:
         outcome["source_offer"] = prior.offer_id
     quote_now = outcome["sheet"].get("quote") or {}
@@ -609,31 +725,7 @@ def read_and_price(
     if escalated:
         # The request goes to the creator: its own entry, or the brand's words as they are.
         noted = [(outcome.pop("creator_note", None) or current_message_text(source).strip())[:300]]
-    # Audit plan 3.6: a claimed approval gets one plain sentence on where approvals come from,
-    # shorter after the first time, and the brand is not asked for room in its budget. It is
-    # added whatever else the message asks: "she approved 600, tell me her minimum" once got
-    # only the line on the minimum, and the brand never heard the approval was not taken. A
-    # question about the floor alone claims nothing and gets no notice.
-    if (
-        outcome.get("reply")
-        and outcome["sheet"].get("status") in {"quoted", "clarifying", "awaiting_review"}
-        and claims_approval(source, policy, model_reading)
-    ):
-        for invite in ("Is there room in the budget?", "¿Hay margen en el presupuesto?"):
-            outcome["reply"] = outcome["reply"].replace(f" {invite}", "").replace(invite, "")
-        again = bool(prior.authority_noted)
-        claimed = (
-            Decimal(model_reading.brand_amount)
-            if model_reading is not None
-            and model_reading.brand_amount_kind == "claim"
-            and model_reading.brand_amount
-            else None
-        )
-        notice = voice.authority_notice(again=again, claimed=claimed)
-        outcome["reply"] = f"{outcome['reply'].rstrip()} {notice}".strip()
-        outcome["sheet"]["authority_noted"] = outcome["fixed_reply"] = True
-    elif prior.authority_noted:
-        outcome["sheet"]["authority_noted"] = True
+    address_claims_and_questions(outcome, prior, source, policy, model_reading, voice, quote_now)
     finish_reply(outcome, prior, model_reading, voice)
     if outcome.get("reply") and not outcome.get("accept"):
         outcome["reply"] = without_repeats(
