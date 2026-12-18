@@ -494,3 +494,50 @@ def test_changed_concession_on_same_package_leads_with_new_price():
     assert first["sheet"]["quote"]["total"] != next_offer["sheet"]["quote"]["total"]
     assert first["reply"].split()[:5] != next_offer["reply"].split()[:5]
     assert "950" in next_offer["reply"]
+
+
+def test_booking_with_grounded_scope_and_date_is_not_a_profile_lookup():
+    from test_model_authority import NOW, PROFILES
+
+    from app.challenge.reader import validate_read
+
+    question = "Can we book an Instagram Reel for August 12, 2027?"
+    profile = "Which other formats does she offer?"
+    reading = validate_read(
+        {
+            "act": "question",
+            "package": {
+                "items": [{"format": "instagram_reel", "quote": "an Instagram Reel", "quantity": 1}],
+                "quote": "an Instagram Reel",
+            },
+            "publication_date": {"quote": "August 12, 2027", "month": 8, "day": 12, "year": 2027},
+            "questions": [
+                {"topic": "process", "quote": question},
+                {"topic": "creator", "quote": profile},
+            ],
+        },
+        question + " " + profile,
+        PROFILES["lucia"]["rates"],
+        today=NOW.date(),
+        trusted=True,
+    )
+    assert reading.open_questions == [profile]
+    assert reading.question_quotes == [question, profile]
+
+
+def test_judge_receives_brand_confirmation_responsibility():
+    from app.challenge.workflow import TurnGraph
+
+    seen = {}
+
+    async def judge(ctx):
+        seen.update(ctx["decision"])
+        return {"coherent": True, "issue": "none"}
+
+    outcome = {
+        "reply": "Once cleared your team can confirm.",
+        "sheet": {"pending_conditions": [{"kind": "finance"}]},
+        "confirm_after_clearance": True,
+    }
+    asyncio.run(TurnGraph(None, judge=judge).model_verdict({"transcript": []}, outcome))
+    assert seen["confirmation_after_clearance"] == "brand"

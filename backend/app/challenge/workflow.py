@@ -772,6 +772,9 @@ class TurnGraph:
                             "total": (sheet.get("quote") or {}).get("total"),
                             "offer_terms": (sheet.get("quote") or {}).get("offer_terms"),
                             "alternative_total": (sheet.get("scope_alternative") or {}).get("total"),
+                            "confirmation_after_clearance": "brand"
+                            if outcome.get("confirm_after_clearance")
+                            else None,
                             "pending_approvals": [
                                 c["kind"] for c in sheet.get("pending_conditions") or []
                             ],

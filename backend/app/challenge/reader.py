@@ -1315,6 +1315,17 @@ def keep_claim(claim: ReadClaim, act: str, message: str, reading: "ModelReading"
         reading.authority_claim_quote = claim.quote
 
 
+def needs_profile_lookup(question, reading):
+    """A dated booking request is handled by negotiation, not a catalog lookup."""
+    if question.topic != "process":
+        return question.topic in {"creator", "other"}
+    return not (
+        reading.publication_date_quote
+        and in_message(reading.publication_date_quote, question.quote)
+        and any(in_message(words, question.quote) for words, _ in reading.item_evidence.values())
+    )
+
+
 def validate_read(
     raw: dict | None,
     message: str,
@@ -1443,7 +1454,7 @@ def validate_read(
     reading.option_quotes = [question.quote for question in asked if question.topic == "option_price"]
     reading.question_quotes = [question.quote for question in asked]
     reading.open_questions = [
-        question.quote for question in asked if question.topic in {"creator", "process", "other"}
+        question.quote for question in asked if needs_profile_lookup(question, reading)
     ]
     reading.requirements = [
         requirement
