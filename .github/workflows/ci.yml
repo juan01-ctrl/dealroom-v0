@@ -39,7 +39,7 @@ jobs:
           HTTPS_PROXY: http://127.0.0.1:1
           ALL_PROXY: http://127.0.0.1:1
           NO_PROXY: localhost,127.0.0.1
-        run: env -u ANTHROPIC_API_KEY uv run --locked pytest -q
+        run: env -u ANTHROPIC_API_KEY uv run --locked pytest -q -rx
       - name: Evaluation harness against the model stand-in (checks fixtures, not model quality)
         working-directory: backend
         env:

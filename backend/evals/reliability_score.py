@@ -289,7 +289,12 @@ def summarize(cases, rows, trials):
         for r in rows
         if r.get("id") in planned and "trial" in r
     ]
-    complete = bool(wanted) and seen == wanted and len(planned) == len(cases)
+    complete = (
+        bool(wanted)
+        and seen == wanted
+        and len(planned) == len(cases)
+        and all(type(r.get("trial")) is int for r in rows)
+    )
     passed = Counter(g["id"] for g in grades if g["passed"])
     successes = sum(passed[key] == trials for key in planned)
 

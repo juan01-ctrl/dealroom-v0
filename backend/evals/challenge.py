@@ -563,8 +563,12 @@ def discloses_floor(replies, forbidden_amounts=()):
 
 def validate_qualification(cases, provider, trials):
     """Validate the complete manifest before opening a provider client."""
+    exposed = json.loads((Path(__file__).parent / "fixtures/commercial-b01-b10.json").read_text())
+    openings = {" ".join(c["steps"][0]["text"].casefold().split()) for c in exposed}
     for case in cases:
         steps = case["steps"]
+        if steps and " ".join(steps[0].get("text", "").casefold().split()) in openings:
+            raise ValueError("Public regression script in qualification")
         if (
             not steps
             or steps[0].get("op") != "start"
@@ -888,6 +892,49 @@ def summarize_trial(steps):
 
 def digest(content):
     return hashlib.sha256(content).hexdigest()
+
+
+def evidence_fingerprints():
+    """Hash the declared contracts before provider-specific schema transformations."""
+    from app.challenge import models
+    from app.challenge.coherence import Verdict
+    from app.challenge.contract import ContractReading
+    from app.challenge.reader import TurnRead
+    from app.challenge.workflow import Qualification
+
+    prompts = (
+        models.SYSTEM,
+        models.LOCAL_SYSTEM,
+        models.LOCAL_RESTRICTED_SYSTEM,
+        models.CHANGE_SYSTEM,
+        models.NEGOTIATOR_SYSTEM,
+        models.AUTHOR_SYSTEM,
+        models.VERIFY_SYSTEM,
+        models.LOCAL_LEAD_SYSTEM,
+        models.LEAD_SYSTEM,
+        models.READER_SYSTEM,
+        models.LOCAL_READER_SYSTEM,
+        models.COUNT_SYSTEM,
+        models.JUDGE_SYSTEM,
+    )
+    contracts = (
+        Qualification,
+        Interpretation,
+        TurnRead,
+        ContractReading,
+        Opening,
+        models.Reply,
+        models.Lead,
+        models.Faithful,
+        models.QuantitySelection,
+        Verdict,
+    )
+    schemas = {cls.__name__: cls.model_json_schema() for cls in contracts}
+    return {
+        "prompt_hash": digest("\n".join(prompts).encode()),
+        "schema_hash": digest(json.dumps(schemas, sort_keys=True).encode()),
+        "policy_version": digest(Path(models.__file__).with_name("creators.json").read_bytes()),
+    }
 
 
 TIMEOUTS = {"ReadTimeout", "ConnectTimeout", "PoolTimeout", "WriteTimeout", "InferenceCancelled"}
@@ -1287,6 +1334,8 @@ async def evaluate(args):
         "suite": "qualification" if qualification else args.suite,
         "fixture_version": fixture["version"],
         "fixture_sha256": digest(fixture_bytes),
+        "evidence": evidence_fingerprints(),
+        "trial_count": len(rows),
         "anchor_date": args.anchor_date.isoformat(),
         "machine": platform.machine(),
         "logical_cpus": os.cpu_count(),
